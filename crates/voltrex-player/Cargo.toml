@@ -1,0 +1,13 @@
+[package]
+name = "voltrex-player"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+voltrex-core = { path = "../voltrex-core" }
+libloading.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+serde.workspace = true
