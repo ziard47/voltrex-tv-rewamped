@@ -14,3 +14,7 @@ rusqlite.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 directories.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+webpki-roots = "1.0"

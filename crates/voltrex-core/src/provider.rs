@@ -48,11 +48,23 @@ impl TvGardenProvider {
         "https://raw.githubusercontent.com/famelack/famelack-data/main/tv";
 
     pub fn new() -> Result<Self, ProviderError> {
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .user_agent(concat!("VoltrexTV/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(20))
-            .connect_timeout(Duration::from_secs(8))
-            .build()?;
+            .connect_timeout(Duration::from_secs(8));
+
+        #[cfg(target_os = "android")]
+        {
+            let root_store = rustls::RootCertStore {
+                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+            };
+            let tls_cfg = rustls::ClientConfig::builder()
+                .with_root_certificates(root_store)
+                .with_no_client_auth();
+            builder = builder.use_preconfigured_tls(tls_cfg);
+        }
+
+        let client = builder.build()?;
         Ok(Self {
             client,
             base_url: Self::DEFAULT_BASE_URL.to_string(),

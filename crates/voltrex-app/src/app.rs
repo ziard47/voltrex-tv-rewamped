@@ -102,6 +102,8 @@ pub struct VoltrexApp {
     overlay_pinned: bool,
     show_settings: bool,
     show_diagnostics: bool,
+    splash_started_at: Instant,
+    splash_done: bool,
     focus_channel_search_next: bool,
     focus_country_search_next: bool,
 }
@@ -209,6 +211,8 @@ impl VoltrexApp {
             overlay_pinned: false,
             show_settings: false,
             show_diagnostics: false,
+            splash_started_at: Instant::now(),
+            splash_done: false,
             focus_channel_search_next: false,
             focus_country_search_next: false,
         };
@@ -1908,6 +1912,109 @@ impl VoltrexApp {
             });
         self.show_diagnostics = open;
     }
+    fn render_splash_screen(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        let elapsed = self.splash_started_at.elapsed().as_secs_f32();
+        let min_duration = 1.35;
+        let max_duration = 2.6;
+        let synced = self.connection_state != ConnectionState::Connecting || !self.countries.is_empty();
+
+        if (elapsed >= min_duration && synced) || elapsed >= max_duration {
+            self.splash_done = true;
+            return;
+        }
+
+        // Allow skipping splash with click or key press
+        let skip = ctx.input(|i| {
+            i.pointer.any_pressed()
+                || i.key_pressed(Key::Enter)
+                || i.key_pressed(Key::Space)
+                || i.key_pressed(Key::Escape)
+        });
+        if skip && elapsed > 0.25 {
+            self.splash_done = true;
+            return;
+        }
+
+        ctx.request_repaint();
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(VoltrexTheme::MAIN_BG))
+            .show(ui, |ui| {
+                let rect = ui.available_rect_before_wrap();
+                let center = rect.center();
+
+                ui.scope_builder(
+                    egui::UiBuilder::new().max_rect(rect),
+                    |ui| {
+                        ui.vertical_centered(|ui| {
+                            let top_pad = (rect.height() * 0.5 - 145.0).max(24.0);
+                            ui.add_space(top_pad);
+
+                            paint_logo_badge(ui, 96.0);
+                            ui.add_space(18.0);
+
+                            ui.label(
+                                RichText::new("VOLTREX TV")
+                                    .size(28.0)
+                                    .strong()
+                                    .color(VoltrexTheme::TEXT_PRIMARY),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("DESKTOP EDITION")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(VoltrexTheme::PRIMARY_ACCENT),
+                            );
+                            ui.add_space(22.0);
+
+                            // Smooth progress bar
+                            let progress = (elapsed / min_duration).clamp(0.0, 1.0);
+                            let bar_w = 240.0;
+                            let (bar_rect, _) =
+                                ui.allocate_exact_size(Vec2::new(bar_w, 5.0), Sense::hover());
+                            ui.painter().rect_filled(
+                                bar_rect,
+                                CornerRadius::same(3),
+                                VoltrexTheme::CARD_BG,
+                            );
+                            let fill_rect = Rect::from_min_size(
+                                bar_rect.min,
+                                Vec2::new(bar_w * progress, bar_rect.height()),
+                            );
+                            ui.painter().rect_filled(
+                                fill_rect,
+                                CornerRadius::same(3),
+                                VoltrexTheme::PRIMARY_ACCENT,
+                            );
+
+                            ui.add_space(12.0);
+                            let status = if self.player_init_error.is_some() {
+                                "Starting interface (libmpv unavailable)..."
+                            } else if !synced {
+                                "Syncing TV Garden channel directory..."
+                            } else {
+                                "Ready — Loading workspace..."
+                            };
+                            ui.label(
+                                RichText::new(status)
+                                    .size(12.5)
+                                    .color(VoltrexTheme::TEXT_SECONDARY),
+                            );
+                        });
+                    },
+                );
+
+                // Bottom developer credit
+                ui.painter().text(
+                    pos2(center.x, rect.max.y - 26.0),
+                    Align2::CENTER_CENTER,
+                    "Developed by Mohomed Ziard | Voltrex Digital",
+                    egui::FontId::proportional(12.0),
+                    VoltrexTheme::TEXT_SECONDARY,
+                );
+            });
+    }
 }
 
 impl eframe::App for VoltrexApp {
@@ -1916,6 +2023,12 @@ impl eframe::App for VoltrexApp {
         self.icons.poll(&ctx);
         self.process_bg_messages();
         self.poll_player_and_recovery(&ctx);
+
+        if !self.splash_done {
+            self.render_splash_screen(&ctx, ui);
+            return;
+        }
+
         self.handle_inputs(&ctx);
 
         if !(self.playback_mode && self.media_fullscreen) {

@@ -88,28 +88,29 @@ pub extern "system" fn Java_com_voltrexdigital_voltrextv_core_VoltrexCoreBridge_
     _class: JClass,
 ) -> jstring {
     let Some(core) = CORE.get() else {
-        return to_jstring(&mut env, "[]");
+        return to_jstring(&mut env, r#"{"items":[],"error":"Core not initialized"}"#);
     };
     let res = core.rt.block_on(core.provider.fetch_countries());
     match res {
         Ok(countries) => {
-            if let Ok(mut s) = core.storage.lock() {
+            let loaded = if let Ok(mut s) = core.storage.lock() {
                 let _ = s.upsert_countries(&countries);
-                let loaded = s.load_countries().unwrap_or(countries);
-                let json = serde_json::to_string(&loaded).unwrap_or_else(|_| "[]".to_string());
-                return to_jstring(&mut env, &json);
-            }
-            to_jstring(&mut env, "[]")
+                s.load_countries().unwrap_or(countries)
+            } else {
+                countries
+            };
+            let payload = serde_json::json!({ "items": loaded, "error": serde_json::Value::Null });
+            to_jstring(&mut env, &payload.to_string())
         }
-        Err(_) => {
+        Err(e) => {
             let cached = core
                 .storage
                 .lock()
                 .ok()
                 .and_then(|s| s.load_countries().ok())
                 .unwrap_or_default();
-            let json = serde_json::to_string(&cached).unwrap_or_else(|_| "[]".to_string());
-            to_jstring(&mut env, &json)
+            let payload = serde_json::json!({ "items": cached, "error": e.to_string() });
+            to_jstring(&mut env, &payload.to_string())
         }
     }
 }
@@ -143,10 +144,10 @@ pub extern "system" fn Java_com_voltrexdigital_voltrextv_core_VoltrexCoreBridge_
     country_code: JString,
 ) -> jstring {
     let Some(core) = CORE.get() else {
-        return to_jstring(&mut env, "[]");
+        return to_jstring(&mut env, r#"{"items":[],"error":"Core not initialized"}"#);
     };
     let Some(code) = get_string(&mut env, country_code) else {
-        return to_jstring(&mut env, "[]");
+        return to_jstring(&mut env, r#"{"items":[],"error":"Invalid country code"}"#);
     };
     let res = core.rt.block_on(core.provider.fetch_channels_for_country(&code));
     match res {
@@ -154,18 +155,18 @@ pub extern "system" fn Java_com_voltrexdigital_voltrextv_core_VoltrexCoreBridge_
             if let Ok(mut s) = core.storage.lock() {
                 let _ = s.upsert_channels_for_country(&code, &channels);
             }
-            let json = serde_json::to_string(&channels).unwrap_or_else(|_| "[]".to_string());
-            to_jstring(&mut env, &json)
+            let payload = serde_json::json!({ "items": channels, "error": serde_json::Value::Null });
+            to_jstring(&mut env, &payload.to_string())
         }
-        Err(_) => {
+        Err(e) => {
             let cached = core
                 .storage
                 .lock()
                 .ok()
                 .and_then(|s| s.load_channels_for_country(&code).ok())
                 .unwrap_or_default();
-            let json = serde_json::to_string(&cached).unwrap_or_else(|_| "[]".to_string());
-            to_jstring(&mut env, &json)
+            let payload = serde_json::json!({ "items": cached, "error": e.to_string() });
+            to_jstring(&mut env, &payload.to_string())
         }
     }
 }

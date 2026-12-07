@@ -3,6 +3,10 @@ package com.voltrexdigital.voltrextv
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -11,23 +15,30 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.*
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.voltrexdigital.voltrextv.core.*
 import com.voltrexdigital.voltrextv.ui.PlayerScreen
+import com.voltrexdigital.voltrextv.ui.VoltrexButton
 import com.voltrexdigital.voltrextv.ui.VoltrexColors
+import com.voltrexdigital.voltrextv.ui.VoltrexSearchField
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,6 +56,73 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun SplashScreen(statusText: String, progress: Float) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 250),
+        label = "splashProgress",
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VoltrexColors.MainBg),
+    ) {
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.voltrex_logo),
+                contentDescription = "Voltrex TV Logo",
+                modifier = Modifier
+                    .size(96.dp)
+                    .clip(RoundedCornerShape(22.dp)),
+            )
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "VOLTREX TV",
+                color = VoltrexColors.TextPrimary,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp,
+            )
+            Spacer(Modifier.height(22.dp))
+            Box(
+                modifier = Modifier
+                    .width(240.dp)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(VoltrexColors.CardBg),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(animatedProgress)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(VoltrexColors.PrimaryAccent),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = statusText,
+                color = VoltrexColors.TextSecondary,
+                fontSize = 13.sp,
+            )
+        }
+
+        Text(
+            text = "Developed by Mohomed Ziard | Voltrex Digital",
+            color = VoltrexColors.TextSecondary,
+            fontSize = 12.sp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 24.dp),
+        )
+    }
+}
+
+@Composable
 private fun VoltrexTvRoot() {
     val scope = rememberCoroutineScope()
     var countries by remember { mutableStateOf(VoltrexCoreBridge.getCachedCountries()) }
@@ -53,8 +131,41 @@ private fun VoltrexTvRoot() {
     var favIds by remember { mutableStateOf(VoltrexCoreBridge.getFavouriteIds()) }
     var availMap by remember { mutableStateOf(VoltrexCoreBridge.getAvailabilityMap()) }
     var activeTab by remember { mutableStateOf(SidebarTab.ALL) }
+    var channelSearch by remember { mutableStateOf("") }
+    var countrySearch by remember { mutableStateOf("") }
     var playingChannel by remember { mutableStateOf<ChannelDto?>(null) }
-    var statusText by remember { mutableStateOf("Ready · TV Garden") }
+    var statusText by remember { mutableStateOf("Syncing TV Garden...") }
+    var isErrorStatus by remember { mutableStateOf(false) }
+
+    var splashDone by remember { mutableStateOf(false) }
+    var splashProgress by remember { mutableFloatStateOf(0.15f) }
+    var syncFinished by remember { mutableStateOf(false) }
+
+    fun refreshAll() {
+        scope.launch {
+            statusText = "Syncing TV Garden..."
+            isErrorStatus = false
+            val countryRes = withContext(Dispatchers.IO) { VoltrexCoreBridge.syncCountries() }
+            if (countryRes.items.isNotEmpty()) {
+                countries = countryRes.items
+                if (countries.none { it.code == selectedCountry }) {
+                    selectedCountry = countries.first().code
+                }
+            }
+            val chRes = withContext(Dispatchers.IO) { VoltrexCoreBridge.syncChannels(selectedCountry) }
+            channels = chRes.items
+            availMap = withContext(Dispatchers.IO) { VoltrexCoreBridge.getAvailabilityMap() }
+
+            if (countryRes.error != null) {
+                isErrorStatus = true
+                statusText = "Offline"
+            } else {
+                isErrorStatus = false
+                statusText = "Connected · ${countries.size} countries"
+            }
+            syncFinished = true
+        }
+    }
 
     fun loadCountry(code: String) {
         selectedCountry = code
@@ -62,32 +173,66 @@ private fun VoltrexTvRoot() {
         scope.launch {
             statusText = "Syncing $code..."
             val synced = withContext(Dispatchers.IO) { VoltrexCoreBridge.syncChannels(code) }
-            channels = synced
+            channels = synced.items
             availMap = withContext(Dispatchers.IO) { VoltrexCoreBridge.getAvailabilityMap() }
-            statusText = "Loaded ${synced.size} channels ($code)"
+            if (synced.error != null) {
+                isErrorStatus = true
+                statusText = "Offline ($code)"
+            } else {
+                isErrorStatus = false
+                statusText = "${synced.items.size} channels ($code)"
+            }
         }
     }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val syncedCountries = VoltrexCoreBridge.syncCountries()
-            if (syncedCountries.isNotEmpty()) {
-                countries = syncedCountries
-                if (countries.none { it.code == selectedCountry }) {
-                    selectedCountry = countries.first().code
-                }
-            }
-            channels = VoltrexCoreBridge.syncChannels(selectedCountry)
-            availMap = VoltrexCoreBridge.getAvailabilityMap()
-            statusText = "Connected · ${countries.size} countries"
+        refreshAll()
+        val steps = 15
+        for (i in 1..steps) {
+            delay(95)
+            splashProgress = (i.toFloat() / steps).coerceAtLeast(0.15f)
+            if (syncFinished && i >= 12) break
         }
+        if (!syncFinished) {
+            delay(700)
+        }
+        splashProgress = 1f
+        splashDone = true
     }
 
-    val displayedChannels = remember(activeTab, channels, favIds) {
-        when (activeTab) {
+    if (!splashDone) {
+        SplashScreen(
+            statusText = if (syncFinished) "Ready" else "Syncing TV Garden channel directory...",
+            progress = splashProgress,
+        )
+        return
+    }
+
+    val displayedChannels = remember(activeTab, channels, favIds, channelSearch) {
+        val base = when (activeTab) {
             SidebarTab.ALL -> channels
             SidebarTab.FAVOURITES -> VoltrexCoreBridge.getFavouriteChannels()
             SidebarTab.RECENT -> VoltrexCoreBridge.getRecentChannels()
+        }
+        val q = channelSearch.trim()
+        if (q.isEmpty()) {
+            base
+        } else {
+            base.filter {
+                it.name.contains(q, ignoreCase = true) ||
+                    it.categoryOrLang.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    val filteredCountries = remember(countries, countrySearch) {
+        val q = countrySearch.trim()
+        if (q.isEmpty()) {
+            countries
+        } else {
+            countries.filter {
+                it.name.contains(q, ignoreCase = true) || it.code.contains(q, ignoreCase = true)
+            }
         }
     }
 
@@ -97,11 +242,8 @@ private fun VoltrexTvRoot() {
             channel = activePlay,
             isFavourite = favIds.contains(activePlay.id),
             onToggleFavourite = {
-                val nowFav = VoltrexCoreBridge.toggleFavourite(activePlay.id)
+                VoltrexCoreBridge.toggleFavourite(activePlay.id)
                 favIds = VoltrexCoreBridge.getFavouriteIds()
-                if (!nowFav && activeTab == SidebarTab.FAVOURITES) {
-                    // keep playing
-                }
             },
             onPrevChannel = {
                 val idx = displayedChannels.indexOfFirst { it.id == activePlay.id }
@@ -131,43 +273,79 @@ private fun VoltrexTvRoot() {
         modifier = Modifier
             .fillMaxSize()
             .background(VoltrexColors.MainBg)
-            .padding(16.dp),
+            .padding(14.dp),
     ) {
-        // Header
+        // Redesigned Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(VoltrexColors.SidebarBg, RoundedCornerShape(12.dp))
                 .border(1.dp, VoltrexColors.Border, RoundedCornerShape(12.dp))
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "VOLTREX TV",
-                    color = VoltrexColors.TextPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
+                Image(
+                    painter = painterResource(id = R.drawable.voltrex_logo),
+                    contentDescription = "Voltrex TV",
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(7.dp)),
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "Android TV · ViU Hub",
-                    color = VoltrexColors.PrimaryAccent,
-                    fontSize = 13.sp,
+                    text = "VOLTREX TV",
+                    color = VoltrexColors.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
                 )
             }
-            Text(text = statusText, color = VoltrexColors.TextSecondary, fontSize = 13.sp)
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .background(VoltrexColors.CardBg, RoundedCornerShape(20.dp))
+                        .border(1.dp, VoltrexColors.Border, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isErrorStatus) VoltrexColors.Error else VoltrexColors.PrimaryAccent
+                            ),
+                    )
+                    Text(
+                        text = statusText,
+                        color = VoltrexColors.TextSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+
+                VoltrexButton(
+                    text = "Refresh",
+                    onClick = { refreshAll() },
+                    fontSizeSp = 12,
+                )
+            }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         // Two-panel 10-foot layout
         Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // Left panel (34%): Channels
+            // Left panel (35%): Channels
             Column(
                 modifier = Modifier
-                    .weight(0.34f)
+                    .weight(0.35f)
                     .fillMaxHeight()
                     .background(VoltrexColors.SidebarBg, RoundedCornerShape(12.dp))
                     .border(1.dp, VoltrexColors.Border, RoundedCornerShape(12.dp))
@@ -179,22 +357,78 @@ private fun VoltrexTvRoot() {
                         SidebarTab.FAVOURITES to "Fav (${favIds.size})",
                         SidebarTab.RECENT to "Recent",
                     ).forEach { (tab, label) ->
-                        Button(
+                        VoltrexButton(
+                            text = label,
+                            active = activeTab == tab,
                             onClick = { activeTab = tab },
-                            colors = ButtonDefaults.colors(
-                                containerColor = if (activeTab == tab) VoltrexColors.SelectedBg else VoltrexColors.CardBg,
-                            ),
-                        ) {
-                            Text(label, fontSize = 12.sp)
-                        }
+                            fontSizeSp = 12,
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    VoltrexSearchField(
+                        value = channelSearch,
+                        onValueChange = { channelSearch = it },
+                        placeholder = "Search channels...",
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (channelSearch.isNotEmpty()) {
+                        VoltrexButton(
+                            text = "Clear",
+                            onClick = { channelSearch = "" },
+                            fontSizeSp = 11,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                val selectedCountryObj = countries.firstOrNull { it.code == selectedCountry }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = when (activeTab) {
+                            SidebarTab.ALL -> selectedCountryObj?.name ?: selectedCountry
+                            SidebarTab.FAVOURITES -> "Favourites"
+                            SidebarTab.RECENT -> "Recently Watched"
+                        },
+                        color = VoltrexColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "${displayedChannels.size} ch",
+                        color = VoltrexColors.TextSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                LazyColumn(
+                    contentPadding = PaddingValues(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
                     items(displayedChannels, key = { it.id }) { ch ->
                         val avail = availMap[ch.id]
+                        val initials = remember(ch.name) {
+                            ch.name.split(" ")
+                                .filter { it.isNotEmpty() }
+                                .take(2)
+                                .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                                .joinToString("")
+                                .ifEmpty { "TV" }
+                        }
+
                         Surface(
                             onClick = {
                                 VoltrexCoreBridge.recordHistory(ch)
@@ -204,14 +438,15 @@ private fun VoltrexTvRoot() {
                                 VoltrexCoreBridge.toggleFavourite(ch.id)
                                 favIds = VoltrexCoreBridge.getFavouriteIds()
                             },
-                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(9.dp)),
                             colors = ClickableSurfaceDefaults.colors(
                                 containerColor = VoltrexColors.CardBg,
                                 focusedContainerColor = VoltrexColors.SelectedBg,
                             ),
                             border = ClickableSurfaceDefaults.border(
                                 focusedBorder = Border(
-                                    androidx.compose.foundation.BorderStroke(2.dp, VoltrexColors.PrimaryAccent)
+                                    BorderStroke(2.dp, VoltrexColors.PrimaryAccent)
                                 ),
                             ),
                             modifier = Modifier.fillMaxWidth(),
@@ -219,15 +454,29 @@ private fun VoltrexTvRoot() {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(VoltrexColors.MainBg),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = initials,
+                                        color = VoltrexColors.PrimaryAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = ch.name,
                                         color = VoltrexColors.TextPrimary,
-                                        fontSize = 15.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -235,7 +484,7 @@ private fun VoltrexTvRoot() {
                                     Text(
                                         text = ch.categoryOrLang,
                                         color = VoltrexColors.TextSecondary,
-                                        fontSize = 12.sp,
+                                        fontSize = 11.sp,
                                     )
                                 }
                                 Row(
@@ -243,12 +492,32 @@ private fun VoltrexTvRoot() {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     if (avail == AvailabilityState.LIVE || avail == AvailabilityState.DOWN) {
-                                        val col = if (avail == AvailabilityState.LIVE) VoltrexColors.PrimaryAccent else VoltrexColors.Error
+                                        val col = if (avail == AvailabilityState.LIVE) {
+                                            VoltrexColors.PrimaryAccent
+                                        } else {
+                                            VoltrexColors.Error
+                                        }
                                         val lbl = if (avail == AvailabilityState.LIVE) "LIVE" else "DOWN"
-                                        Text(text = "● $lbl", color = col, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Box(
+                                            modifier = Modifier
+                                                .background(VoltrexColors.MainBg, RoundedCornerShape(10.dp))
+                                                .border(1.dp, col, RoundedCornerShape(10.dp))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(
+                                                text = "● $lbl",
+                                                color = col,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
                                     }
                                     if (favIds.contains(ch.id)) {
-                                        Text(text = "★", color = VoltrexColors.Favourite, fontSize = 15.sp)
+                                        Text(
+                                            text = "★",
+                                            color = VoltrexColors.Favourite,
+                                            fontSize = 15.sp,
+                                        )
                                     }
                                 }
                             }
@@ -257,39 +526,60 @@ private fun VoltrexTvRoot() {
                 }
             }
 
-            // Right panel (66%): Countries
+            // Right panel (65%): Countries
             Column(
                 modifier = Modifier
-                    .weight(0.66f)
+                    .weight(0.65f)
                     .fillMaxHeight()
                     .background(VoltrexColors.SidebarBg, RoundedCornerShape(12.dp))
                     .border(1.dp, VoltrexColors.Border, RoundedCornerShape(12.dp))
                     .padding(12.dp),
             ) {
-                Text(
-                    text = "Countries (${countries.size}) · Long-press channel to toggle Favourite",
-                    color = VoltrexColors.TextSecondary,
-                    fontSize = 13.sp,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    VoltrexSearchField(
+                        value = countrySearch,
+                        onValueChange = { countrySearch = it },
+                        placeholder = "Search countries...",
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (countrySearch.isNotEmpty()) {
+                        VoltrexButton(
+                            text = "Clear",
+                            onClick = { countrySearch = "" },
+                            fontSizeSp = 12,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
 
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 180.dp),
+                    contentPadding = PaddingValues(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(countries, key = { it.code }) { country ->
+                    items(filteredCountries, key = { it.code }) { country ->
                         val isSelected = country.code == selectedCountry
                         Surface(
                             onClick = { loadCountry(country.code) },
+                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
                             shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                             colors = ClickableSurfaceDefaults.colors(
                                 containerColor = if (isSelected) VoltrexColors.SelectedBg else VoltrexColors.CardBg,
                                 focusedContainerColor = VoltrexColors.HoverBg,
                             ),
                             border = ClickableSurfaceDefaults.border(
+                                border = if (isSelected) {
+                                    Border(BorderStroke(1.dp, VoltrexColors.PrimaryAccent))
+                                } else {
+                                    Border.None
+                                },
                                 focusedBorder = Border(
-                                    androidx.compose.foundation.BorderStroke(2.dp, VoltrexColors.PrimaryAccent)
+                                    BorderStroke(2.dp, VoltrexColors.PrimaryAccent)
                                 ),
                             ),
                         ) {

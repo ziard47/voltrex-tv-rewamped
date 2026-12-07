@@ -39,6 +39,8 @@ data class ChannelDto(
 
 enum class AvailabilityState { UNKNOWN, LIVE, DOWN, GEO }
 
+data class SyncResult<T>(val items: List<T>, val error: String?)
+
 object VoltrexCoreBridge {
     init {
         System.loadLibrary("voltrex_android")
@@ -63,9 +65,19 @@ object VoltrexCoreBridge {
     }
 
     fun getCachedCountries(): List<CountryDto> = parseCountries(nativeGetCachedCountries())
-    fun syncCountries(): List<CountryDto> = parseCountries(nativeSyncCountries())
+    fun syncCountries(): SyncResult<CountryDto> {
+        val obj = JSONObject(nativeSyncCountries())
+        val items = parseCountries(obj.optJSONArray("items")?.toString() ?: "[]")
+        val err = if (obj.isNull("error")) null else obj.optString("error")
+        return SyncResult(items, err)
+    }
     fun getCachedChannels(code: String): List<ChannelDto> = parseChannels(nativeGetCachedChannels(code))
-    fun syncChannels(code: String): List<ChannelDto> = parseChannels(nativeSyncChannels(code))
+    fun syncChannels(code: String): SyncResult<ChannelDto> {
+        val obj = JSONObject(nativeSyncChannels(code))
+        val items = parseChannels(obj.optJSONArray("items")?.toString() ?: "[]")
+        val err = if (obj.isNull("error")) null else obj.optString("error")
+        return SyncResult(items, err)
+    }
 
     fun getFavouriteIds(): Set<String> {
         val arr = JSONArray(nativeGetFavouriteIds())
