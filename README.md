@@ -25,7 +25,9 @@
 - `crates/voltrex-core` — Domain models, `ChannelProvider` trait, `TvGardenProvider`, SQLite `Storage`, `StreamRecoveryController`.
 - `crates/voltrex-input` — Centralized `InputAction` abstraction and `GamepadManager` (`gilrs`).
 - `crates/voltrex-player` — Isolated dynamic `libmpv` FFI (`libloading`) and safe `MpvPlayer` wrapper.
-- `crates/voltrex-app` — Native `eframe` desktop GUI, centralized theme (`VoltrexTheme`), OSK, and player overlay.
+- `crates/voltrex-app` — Native `eframe` desktop GUI, centralized theme (`VoltrexTheme`), `Design` library, and `IconsManager`.
+- `crates/voltrex-android-jni` — Rust `cdylib` (`libvoltrex_android.so`) exposing `voltrex-core` over JNI.
+- `android/` — Lightweight Android TV shell (Jetpack Compose for TV + Media3/ExoPlayer) tuned for **Dialog ViU Hub 2.0** (`arm64-v8a` / `armeabi-v7a`).
 
 ## Runtime Requirements (`libmpv`)
 

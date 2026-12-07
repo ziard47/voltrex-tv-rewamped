@@ -5,6 +5,7 @@ members = [
     "crates/voltrex-input",
     "crates/voltrex-player",
     "crates/voltrex-app",
+    "crates/voltrex-android-jni",
 ]
 
 [workspace.package]
