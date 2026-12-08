@@ -192,6 +192,30 @@ pub extern "system" fn Java_com_voltrexdigital_voltrextv_core_VoltrexCoreBridge_
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_voltrexdigital_voltrextv_core_VoltrexCoreBridge_nativeFetchChannelsByCategory(
+    mut env: JNIEnv,
+    _class: JClass,
+    category: JString,
+) -> jstring {
+    let Some(core) = CORE.get() else {
+        return to_jstring(&mut env, r#"{"items":[],"error":"Core not initialized"}"#);
+    };
+    let Some(cat) = get_string(&mut env, category) else {
+        return to_jstring(&mut env, r#"{"items":[],"error":"Invalid category"}"#);
+    };
+    match core.rt.block_on(core.provider.fetch_channels_by_category(&cat)) {
+        Ok(channels) => {
+            let payload = serde_json::json!({ "items": channels, "error": serde_json::Value::Null });
+            to_jstring(&mut env, &payload.to_string())
+        }
+        Err(e) => {
+            let payload = serde_json::json!({ "items": [], "error": e.to_string() });
+            to_jstring(&mut env, &payload.to_string())
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_voltrexdigital_voltrextv_core_VoltrexCoreBridge_nativeGetFavouriteIds(
     mut env: JNIEnv,
     _class: JClass,

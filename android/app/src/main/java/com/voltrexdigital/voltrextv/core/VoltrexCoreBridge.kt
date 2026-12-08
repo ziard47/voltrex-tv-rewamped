@@ -33,6 +33,7 @@ data class ChannelDto(
     val countryCode: String,
     val categoryOrLang: String,
     val languages: List<String>,
+    val categories: List<String>,
     val sources: List<StreamSourceDto>,
     val isGeoBlocked: Boolean,
     val rawJson: String,
@@ -53,6 +54,7 @@ object VoltrexCoreBridge {
     private external fun nativeGetCachedChannels(countryCode: String): String
     private external fun nativeSyncChannels(countryCode: String): String
     private external fun nativeFetchAllChannels(): String
+    private external fun nativeFetchChannelsByCategory(category: String): String
     private external fun nativeGetFavouriteIds(): String
     private external fun nativeToggleFavourite(channelId: String): Boolean
     private external fun nativeGetFavouriteCountryCodes(): String
@@ -84,6 +86,13 @@ object VoltrexCoreBridge {
     }
     fun fetchAllChannels(): SyncResult<ChannelDto> {
         val obj = JSONObject(nativeFetchAllChannels())
+        val items = parseChannels(obj.optJSONArray("items")?.toString() ?: "[]")
+        val err = if (obj.isNull("error")) null else obj.optString("error")
+        return SyncResult(items, err)
+    }
+
+    fun fetchChannelsByCategory(category: String): SyncResult<ChannelDto> {
+        val obj = JSONObject(nativeFetchChannelsByCategory(category))
         val items = parseChannels(obj.optJSONArray("items")?.toString() ?: "[]")
         val err = if (obj.isNull("error")) null else obj.optString("error")
         return SyncResult(items, err)
@@ -165,6 +174,13 @@ object VoltrexCoreBridge {
                 )
             }
             val cats = o.optJSONArray("categories")
+            val catList = ArrayList<String>()
+            if (cats != null) {
+                for (k in 0 until cats.length()) {
+                    val c = cats.optString(k).trim()
+                    if (c.isNotEmpty()) catList.add(c)
+                }
+            }
             val langs = o.optJSONArray("languages")
             val langList = ArrayList<String>()
             if (langs != null) {
@@ -174,7 +190,7 @@ object VoltrexCoreBridge {
                 }
             }
             val sub = when {
-                cats != null && cats.length() > 0 -> cats.getString(0)
+                catList.isNotEmpty() -> catList[0]
                 langList.isNotEmpty() -> langList[0]
                 else -> o.optString("country_code")
             }
@@ -185,6 +201,7 @@ object VoltrexCoreBridge {
                     countryCode = o.optString("country_code"),
                     categoryOrLang = sub,
                     languages = langList,
+                    categories = catList,
                     sources = sources.sortedBy { if (it.isNativeDirect) 0 else 1 },
                     isGeoBlocked = o.optBoolean("is_geo_blocked", false),
                     rawJson = o.toString(),

@@ -9,6 +9,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -39,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
@@ -533,6 +538,88 @@ fun VoltrexSearchField(
                             }
                         },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+fun VoltrexLanguagePickerDialog(
+    languages: List<String>,
+    selectedLang: String?,
+    onSelect: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        val firstFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { firstFocus.requestFocus() }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.78f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.64f)
+                    .fillMaxHeight(0.72f)
+                    .background(VoltrexColors.SidebarBg, RoundedCornerShape(14.dp))
+                    .border(1.dp, VoltrexColors.Border, RoundedCornerShape(14.dp))
+                    .padding(20.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Select Language",
+                        color = VoltrexColors.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    VoltrexIconButton(
+                        kind = VoltrexIconKind.CLOSE,
+                        tint = VoltrexColors.Error,
+                        onClick = onDismiss,
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 110.dp),
+                    contentPadding = PaddingValues(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item {
+                        VoltrexButton(
+                            text = "All Lang",
+                            active = selectedLang == null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(firstFocus),
+                            onClick = {
+                                onSelect(null)
+                                onDismiss()
+                            },
+                        )
+                    }
+                    items(languages) { lang ->
+                        VoltrexButton(
+                            text = lang.uppercase(),
+                            active = selectedLang == lang,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                onSelect(lang)
+                                onDismiss()
+                            },
+                        )
+                    }
+                }
             }
         }
     }

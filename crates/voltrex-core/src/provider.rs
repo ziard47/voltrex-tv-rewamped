@@ -20,6 +20,10 @@ pub trait ChannelProvider: Send + Sync {
         country_code: &str,
     ) -> BoxFuture<'_, Result<Vec<Channel>, ProviderError>>;
     fn fetch_all_channels(&self) -> BoxFuture<'_, Result<Vec<Channel>, ProviderError>>;
+    fn fetch_channels_by_category(
+        &self,
+        category: &str,
+    ) -> BoxFuture<'_, Result<Vec<Channel>, ProviderError>>;
 
     /// Orders and resolves playable stream sources for a channel.
     fn resolve_stream_sources(&self, channel: &Channel, prefer_direct: bool) -> Vec<StreamSource> {
@@ -260,6 +264,29 @@ impl ChannelProvider for TvGardenProvider {
             let mut channels: Vec<Channel> = raw_channels
                 .into_iter()
                 .map(|raw| normalize_channel(raw, None))
+                .collect();
+            channels.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            Ok(channels)
+        })
+    }
+
+    fn fetch_channels_by_category(
+        &self,
+        category: &str,
+    ) -> BoxFuture<'_, Result<Vec<Channel>, ProviderError>> {
+        let slug = category.trim().to_ascii_lowercase();
+        Box::pin(async move {
+            let url = format!("{}/categories/{}.json", self.base_url, slug);
+            let raw_channels: Vec<RawChannel> = self.get_json(&url).await?;
+            let mut channels: Vec<Channel> = raw_channels
+                .into_iter()
+                .map(|raw| {
+                    let mut ch = normalize_channel(raw, None);
+                    if ch.categories.is_empty() {
+                        ch.categories.push(slug.clone());
+                    }
+                    ch
+                })
                 .collect();
             channels.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             Ok(channels)
