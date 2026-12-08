@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -33,6 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
@@ -42,6 +45,8 @@ import com.voltrexdigital.voltrextv.core.*
 import com.voltrexdigital.voltrextv.ui.PlayerScreen
 import com.voltrexdigital.voltrextv.ui.VoltrexButton
 import com.voltrexdigital.voltrextv.ui.VoltrexColors
+import com.voltrexdigital.voltrextv.ui.VoltrexIconButton
+import com.voltrexdigital.voltrextv.ui.VoltrexIconKind
 import com.voltrexdigital.voltrextv.ui.VoltrexSearchField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -138,9 +143,16 @@ private fun VoltrexTvRoot() {
     var availMap by remember { mutableStateOf(VoltrexCoreBridge.getAvailabilityMap()) }
     var activeTab by remember { mutableStateOf(SidebarTab.ALL) }
     var channelSearch by remember { mutableStateOf("") }
+    var selectedLanguage by remember { mutableStateOf<String?>(null) }
     var countrySearch by remember { mutableStateOf("") }
     var playingChannel by remember { mutableStateOf<ChannelDto?>(null) }
     var showExitDialog by remember { mutableStateOf(false) }
+    var showGlobalSearch by remember { mutableStateOf(false) }
+    var showSettingsModal by remember { mutableStateOf(false) }
+    var allChannelsCache by remember { mutableStateOf<List<ChannelDto>>(emptyList()) }
+    var globalLoading by remember { mutableStateOf(false) }
+    var globalError by remember { mutableStateOf<String?>(null) }
+    var globalQuery by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf("Syncing TV Garden...") }
     var isErrorStatus by remember { mutableStateOf(false) }
 
@@ -176,6 +188,7 @@ private fun VoltrexTvRoot() {
 
     fun loadCountry(code: String) {
         selectedCountry = code
+        selectedLanguage = null
         channels = VoltrexCoreBridge.getCachedChannels(code)
         scope.launch {
             statusText = "Syncing $code..."
@@ -188,6 +201,20 @@ private fun VoltrexTvRoot() {
             } else {
                 isErrorStatus = false
                 statusText = "${synced.items.size} channels ($code)"
+            }
+        }
+    }
+
+    fun openGlobalSearch() {
+        showGlobalSearch = true
+        if (allChannelsCache.isEmpty() && !globalLoading) {
+            globalLoading = true
+            globalError = null
+            scope.launch {
+                val res = withContext(Dispatchers.IO) { VoltrexCoreBridge.fetchAllChannels() }
+                allChannelsCache = res.items
+                globalError = res.error
+                globalLoading = false
             }
         }
     }
@@ -215,17 +242,32 @@ private fun VoltrexTvRoot() {
         return
     }
 
-    val displayedChannels = remember(activeTab, channels, favIds, channelSearch) {
-        val base = when (activeTab) {
+    val tabBaseChannels = remember(activeTab, channels, favIds) {
+        when (activeTab) {
             SidebarTab.ALL -> channels
             SidebarTab.FAVOURITES -> VoltrexCoreBridge.getFavouriteChannels()
             SidebarTab.RECENT -> VoltrexCoreBridge.getRecentChannels()
         }
+    }
+
+    val availableLanguages = remember(tabBaseChannels) {
+        tabBaseChannels
+            .flatMap { it.languages }
+            .distinct()
+            .sorted()
+    }
+
+    val displayedChannels = remember(tabBaseChannels, channelSearch, selectedLanguage) {
+        val langFiltered = if (selectedLanguage == null) {
+            tabBaseChannels
+        } else {
+            tabBaseChannels.filter { it.languages.contains(selectedLanguage) }
+        }
         val q = channelSearch.trim()
         if (q.isEmpty()) {
-            base
+            langFiltered
         } else {
-            base.filter {
+            langFiltered.filter {
                 it.name.contains(q, ignoreCase = true) ||
                     it.categoryOrLang.contains(q, ignoreCase = true)
             }
@@ -278,258 +320,376 @@ private fun VoltrexTvRoot() {
 
     val context = LocalContext.current
     BackHandler {
-        showExitDialog = !showExitDialog
+        when {
+            showGlobalSearch -> showGlobalSearch = false
+            showSettingsModal -> showSettingsModal = false
+            else -> showExitDialog = !showExitDialog
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VoltrexColors.MainBg)
-            .padding(14.dp),
-    ) {
-        // Redesigned Header
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(VoltrexColors.SidebarBg, RoundedCornerShape(12.dp))
-                .border(1.dp, VoltrexColors.Border, RoundedCornerShape(12.dp))
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .fillMaxSize()
+                .background(VoltrexColors.MainBg)
+                .padding(14.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(
-                    painter = painterResource(id = R.drawable.voltrex_logo),
-                    contentDescription = "Voltrex TV",
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(7.dp)),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "VOLTREX TV",
-                    color = VoltrexColors.TextPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                )
-            }
-
+            // Header
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .background(VoltrexColors.CardBg, RoundedCornerShape(20.dp))
-                        .border(1.dp, VoltrexColors.Border, RoundedCornerShape(20.dp))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isErrorStatus) VoltrexColors.Error else VoltrexColors.PrimaryAccent
-                            ),
-                    )
-                    Text(
-                        text = statusText,
-                        color = VoltrexColors.TextSecondary,
-                        fontSize = 12.sp,
-                    )
-                }
-
-                VoltrexButton(
-                    text = "Refresh",
-                    onClick = { refreshAll() },
-                    fontSizeSp = 12,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        // Two-panel 10-foot layout
-        Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // Left panel (35%): Channels
-            Column(
                 modifier = Modifier
-                    .weight(0.35f)
-                    .fillMaxHeight()
+                    .fillMaxWidth()
                     .background(VoltrexColors.SidebarBg, RoundedCornerShape(12.dp))
                     .border(1.dp, VoltrexColors.Border, RoundedCornerShape(12.dp))
-                    .padding(12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        SidebarTab.ALL to "All",
-                        SidebarTab.FAVOURITES to "Fav (${favIds.size})",
-                        SidebarTab.RECENT to "Recent",
-                    ).forEach { (tab, label) ->
-                        VoltrexButton(
-                            text = label,
-                            active = activeTab == tab,
-                            onClick = { activeTab = tab },
-                            fontSizeSp = 12,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    VoltrexSearchField(
-                        value = channelSearch,
-                        onValueChange = { channelSearch = it },
-                        placeholder = "Search channels...",
-                        modifier = Modifier.weight(1f),
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(id = R.drawable.voltrex_logo),
+                        contentDescription = "Voltrex TV",
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(7.dp)),
                     )
-                    if (channelSearch.isNotEmpty()) {
-                        VoltrexButton(
-                            text = "Clear",
-                            onClick = { channelSearch = "" },
-                            fontSizeSp = 11,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                val selectedCountryObj = countries.firstOrNull { it.code == selectedCountry }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+                    Spacer(Modifier.width(10.dp))
                     Text(
-                        text = when (activeTab) {
-                            SidebarTab.ALL -> selectedCountryObj?.name ?: selectedCountry
-                            SidebarTab.FAVOURITES -> "Favourites"
-                            SidebarTab.RECENT -> "Recently Watched"
-                        },
+                        text = "VOLTREX TV",
                         color = VoltrexColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "${displayedChannels.size} ch",
-                        color = VoltrexColors.TextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
                     )
                 }
 
-                Spacer(Modifier.height(8.dp))
-
-                LazyColumn(
-                    contentPadding = PaddingValues(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(displayedChannels, key = { it.id }) { ch ->
-                        val avail = availMap[ch.id]
-                        val initials = remember(ch.name) {
-                            ch.name.split(" ")
-                                .filter { it.isNotEmpty() }
-                                .take(2)
-                                .mapNotNull { it.firstOrNull()?.uppercaseChar() }
-                                .joinToString("")
-                                .ifEmpty { "TV" }
-                        }
+                    if (isErrorStatus) {
+                        Text(
+                            text = statusText,
+                            color = VoltrexColors.Error,
+                            fontSize = 12.sp,
+                        )
+                    }
 
-                        Surface(
-                            onClick = {
-                                VoltrexCoreBridge.recordHistory(ch)
-                                playingChannel = ch
-                            },
-                            onLongClick = {
-                                VoltrexCoreBridge.toggleFavourite(ch.id)
-                                favIds = VoltrexCoreBridge.getFavouriteIds()
-                            },
-                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(9.dp)),
-                            colors = ClickableSurfaceDefaults.colors(
-                                containerColor = VoltrexColors.CardBg,
-                                focusedContainerColor = VoltrexColors.SelectedBg,
-                            ),
-                            border = ClickableSurfaceDefaults.border(
-                                focusedBorder = Border(
-                                    BorderStroke(2.dp, VoltrexColors.PrimaryAccent)
-                                ),
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
+                    VoltrexIconButton(
+                        kind = VoltrexIconKind.SEARCH,
+                        active = showGlobalSearch,
+                        onClick = { openGlobalSearch() },
+                    )
+                    VoltrexIconButton(
+                        kind = VoltrexIconKind.REFRESH,
+                        onClick = { refreshAll() },
+                    )
+                    VoltrexIconButton(
+                        kind = VoltrexIconKind.SETTINGS,
+                        active = showSettingsModal,
+                        onClick = { showSettingsModal = true },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Two-panel 10-foot layout
+            Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Left panel (35%): Channels
+                Column(
+                    modifier = Modifier
+                        .weight(0.35f)
+                        .fillMaxHeight()
+                        .background(VoltrexColors.SidebarBg, RoundedCornerShape(12.dp))
+                        .border(1.dp, VoltrexColors.Border, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            SidebarTab.ALL to "All",
+                            SidebarTab.FAVOURITES to "Fav (${favIds.size})",
+                            SidebarTab.RECENT to "Recent",
+                        ).forEach { (tab, label) ->
+                            VoltrexButton(
+                                text = label,
+                                active = activeTab == tab,
+                                onClick = {
+                                    activeTab = tab
+                                    selectedLanguage = null
+                                },
+                                fontSizeSp = 12,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        VoltrexSearchField(
+                            value = channelSearch,
+                            onValueChange = { channelSearch = it },
+                            placeholder = "Search channels...",
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (channelSearch.isNotEmpty()) {
+                            VoltrexIconButton(
+                                kind = VoltrexIconKind.CLEAR,
+                                onClick = { channelSearch = "" },
+                            )
+                        }
+                    }
+
+                    if (availableLanguages.size > 1) {
+                        Spacer(Modifier.height(8.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(4.dp),
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            item {
+                                VoltrexButton(
+                                    text = "All Lang",
+                                    active = selectedLanguage == null,
+                                    onClick = { selectedLanguage = null },
+                                    fontSizeSp = 11,
+                                )
+                            }
+                            items(availableLanguages) { lang ->
+                                VoltrexButton(
+                                    text = lang.uppercase(),
+                                    active = selectedLanguage == lang,
+                                    onClick = {
+                                        selectedLanguage = if (selectedLanguage == lang) null else lang
+                                    },
+                                    fontSizeSp = 11,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    val selectedCountryObj = countries.firstOrNull { it.code == selectedCountry }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = when (activeTab) {
+                                SidebarTab.ALL -> selectedCountryObj?.name ?: selectedCountry
+                                SidebarTab.FAVOURITES -> "Favourites"
+                                SidebarTab.RECENT -> "Recently Watched"
+                            },
+                            color = VoltrexColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "${displayedChannels.size} ch",
+                            color = VoltrexColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    LazyColumn(
+                        contentPadding = PaddingValues(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        items(displayedChannels, key = { it.id }) { ch ->
+                            val avail = availMap[ch.id]
+                            val initials = remember(ch.name) {
+                                ch.name.split(" ")
+                                    .filter { it.isNotEmpty() }
+                                    .take(2)
+                                    .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                                    .joinToString("")
+                                    .ifEmpty { "TV" }
+                            }
+
+                            Surface(
+                                onClick = {
+                                    VoltrexCoreBridge.recordHistory(ch)
+                                    playingChannel = ch
+                                },
+                                onLongClick = {
+                                    VoltrexCoreBridge.toggleFavourite(ch.id)
+                                    favIds = VoltrexCoreBridge.getFavouriteIds()
+                                },
+                                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(9.dp)),
+                                colors = ClickableSurfaceDefaults.colors(
+                                    containerColor = VoltrexColors.CardBg,
+                                    focusedContainerColor = VoltrexColors.SelectedBg,
+                                ),
+                                border = ClickableSurfaceDefaults.border(
+                                    focusedBorder = Border(
+                                        BorderStroke(2.dp, VoltrexColors.PrimaryAccent)
+                                    ),
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(VoltrexColors.MainBg),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = initials,
-                                        color = VoltrexColors.PrimaryAccent,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = ch.name,
-                                        color = VoltrexColors.TextPrimary,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = ch.categoryOrLang,
-                                        color = VoltrexColors.TextSecondary,
-                                        fontSize = 11.sp,
-                                    )
-                                }
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    if (avail == AvailabilityState.LIVE || avail == AvailabilityState.DOWN) {
-                                        val col = if (avail == AvailabilityState.LIVE) {
-                                            VoltrexColors.PrimaryAccent
-                                        } else {
-                                            VoltrexColors.Error
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(VoltrexColors.MainBg),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = initials,
+                                            color = VoltrexColors.PrimaryAccent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ch.name,
+                                            color = VoltrexColors.TextPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = ch.categoryOrLang,
+                                            color = VoltrexColors.TextSecondary,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (avail == AvailabilityState.LIVE || avail == AvailabilityState.DOWN) {
+                                            val col = if (avail == AvailabilityState.LIVE) {
+                                                VoltrexColors.PrimaryAccent
+                                            } else {
+                                                VoltrexColors.Error
+                                            }
+                                            val lbl = if (avail == AvailabilityState.LIVE) "LIVE" else "DOWN"
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(VoltrexColors.MainBg, RoundedCornerShape(10.dp))
+                                                    .border(1.dp, col, RoundedCornerShape(10.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    text = "● $lbl",
+                                                    color = col,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
                                         }
-                                        val lbl = if (avail == AvailabilityState.LIVE) "LIVE" else "DOWN"
-                                        Box(
-                                            modifier = Modifier
-                                                .background(VoltrexColors.MainBg, RoundedCornerShape(10.dp))
-                                                .border(1.dp, col, RoundedCornerShape(10.dp))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        ) {
+                                        if (favIds.contains(ch.id)) {
                                             Text(
-                                                text = "● $lbl",
-                                                color = col,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
+                                                text = "★",
+                                                color = VoltrexColors.Favourite,
+                                                fontSize = 15.sp,
                                             )
                                         }
                                     }
-                                    if (favIds.contains(ch.id)) {
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right panel (65%): Countries
+                Column(
+                    modifier = Modifier
+                        .weight(0.65f)
+                        .fillMaxHeight()
+                        .background(VoltrexColors.SidebarBg, RoundedCornerShape(12.dp))
+                        .border(1.dp, VoltrexColors.Border, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        VoltrexSearchField(
+                            value = countrySearch,
+                            onValueChange = { countrySearch = it },
+                            placeholder = "Search countries...",
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (countrySearch.isNotEmpty()) {
+                            VoltrexIconButton(
+                                kind = VoltrexIconKind.CLEAR,
+                                onClick = { countrySearch = "" },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 180.dp),
+                        contentPadding = PaddingValues(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(filteredCountries, key = { it.code }) { country ->
+                            val isSelected = country.code == selectedCountry
+                            Surface(
+                                onClick = { loadCountry(country.code) },
+                                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                                colors = ClickableSurfaceDefaults.colors(
+                                    containerColor = if (isSelected) VoltrexColors.SelectedBg else VoltrexColors.CardBg,
+                                    focusedContainerColor = VoltrexColors.HoverBg,
+                                ),
+                                border = ClickableSurfaceDefaults.border(
+                                    border = if (isSelected) {
+                                        Border(BorderStroke(1.dp, VoltrexColors.PrimaryAccent))
+                                    } else {
+                                        Border.None
+                                    },
+                                    focusedBorder = Border(
+                                        BorderStroke(2.dp, VoltrexColors.PrimaryAccent)
+                                    ),
+                                ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    AsyncImage(
+                                        model = country.flagUrl,
+                                        contentDescription = country.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(34.dp, 24.dp)
+                                            .clip(RoundedCornerShape(4.dp)),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
                                         Text(
-                                            text = "★",
-                                            color = VoltrexColors.Favourite,
-                                            fontSize = 15.sp,
+                                            text = country.name,
+                                            color = VoltrexColors.TextPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${country.channelCount} channels",
+                                            color = VoltrexColors.TextSecondary,
+                                            fontSize = 12.sp,
                                         )
                                     }
                                 }
@@ -538,148 +698,349 @@ private fun VoltrexTvRoot() {
                     }
                 }
             }
+        }
 
-            // Right panel (65%): Countries
-            Column(
-                modifier = Modifier
-                    .weight(0.65f)
-                    .fillMaxHeight()
-                    .background(VoltrexColors.SidebarBg, RoundedCornerShape(12.dp))
-                    .border(1.dp, VoltrexColors.Border, RoundedCornerShape(12.dp))
-                    .padding(12.dp),
+        // Global All-Channel Search Modal
+        if (showGlobalSearch) {
+            Dialog(
+                onDismissRequest = { showGlobalSearch = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    VoltrexSearchField(
-                        value = countrySearch,
-                        onValueChange = { countrySearch = it },
-                        placeholder = "Search countries...",
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (countrySearch.isNotEmpty()) {
-                        VoltrexButton(
-                            text = "Clear",
-                            onClick = { countrySearch = "" },
-                            fontSizeSp = 12,
-                        )
+            val searchFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                searchFocus.requestFocus()
+            }
+            val globalResults = remember(allChannelsCache, globalQuery) {
+                val q = globalQuery.trim()
+                val filtered = if (q.isEmpty()) {
+                    allChannelsCache
+                } else {
+                    allChannelsCache.filter {
+                        it.name.contains(q, ignoreCase = true) ||
+                            it.countryCode.contains(q, ignoreCase = true) ||
+                            it.categoryOrLang.contains(q, ignoreCase = true)
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                filtered.take(80)
+            }
 
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 180.dp),
-                    contentPadding = PaddingValues(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.78f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.74f)
+                        .fillMaxHeight(0.82f)
+                        .background(VoltrexColors.SidebarBg, RoundedCornerShape(14.dp))
+                        .border(1.dp, VoltrexColors.Border, RoundedCornerShape(14.dp))
+                        .padding(20.dp),
                 ) {
-                    items(filteredCountries, key = { it.code }) { country ->
-                        val isSelected = country.code == selectedCountry
-                        Surface(
-                            onClick = { loadCountry(country.code) },
-                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-                            colors = ClickableSurfaceDefaults.colors(
-                                containerColor = if (isSelected) VoltrexColors.SelectedBg else VoltrexColors.CardBg,
-                                focusedContainerColor = VoltrexColors.HoverBg,
-                            ),
-                            border = ClickableSurfaceDefaults.border(
-                                border = if (isSelected) {
-                                    Border(BorderStroke(1.dp, VoltrexColors.PrimaryAccent))
-                                } else {
-                                    Border.None
-                                },
-                                focusedBorder = Border(
-                                    BorderStroke(2.dp, VoltrexColors.PrimaryAccent)
-                                ),
-                            ),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                AsyncImage(
-                                    model = country.flagUrl,
-                                    contentDescription = country.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(34.dp, 24.dp)
-                                        .clip(RoundedCornerShape(4.dp)),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Global Channel Search (${allChannelsCache.size} channels)",
+                            color = VoltrexColors.TextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        VoltrexIconButton(
+                            kind = VoltrexIconKind.CLOSE,
+                            tint = VoltrexColors.Error,
+                            onClick = { showGlobalSearch = false },
+                        )
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        VoltrexSearchField(
+                            value = globalQuery,
+                            onValueChange = { globalQuery = it },
+                            placeholder = "Search all worldwide channels...",
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(searchFocus),
+                        )
+                        if (globalQuery.isNotEmpty()) {
+                            VoltrexIconButton(
+                                kind = VoltrexIconKind.CLEAR,
+                                onClick = { globalQuery = "" },
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    when {
+                        globalLoading -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Loading worldwide channel directory...",
+                                    color = VoltrexColors.TextSecondary,
+                                    fontSize = 14.sp,
                                 )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = country.name,
-                                        color = VoltrexColors.TextPrimary,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "${country.channelCount} channels",
-                                        color = VoltrexColors.TextSecondary,
-                                        fontSize = 12.sp,
-                                    )
+                            }
+                        }
+                        globalError != null && allChannelsCache.isEmpty() -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Failed to load global channels: $globalError",
+                                    color = VoltrexColors.Error,
+                                    fontSize = 14.sp,
+                                )
+                            }
+                        }
+                        else -> {
+                            LazyColumn(
+                                contentPadding = PaddingValues(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(globalResults, key = { it.id }) { ch ->
+                                    Surface(
+                                        onClick = {
+                                            showGlobalSearch = false
+                                            VoltrexCoreBridge.recordHistory(ch)
+                                            playingChannel = ch
+                                        },
+                                        onLongClick = {
+                                            VoltrexCoreBridge.toggleFavourite(ch.id)
+                                            favIds = VoltrexCoreBridge.getFavouriteIds()
+                                        },
+                                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+                                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(9.dp)),
+                                        colors = ClickableSurfaceDefaults.colors(
+                                            containerColor = VoltrexColors.CardBg,
+                                            focusedContainerColor = VoltrexColors.SelectedBg,
+                                        ),
+                                        border = ClickableSurfaceDefaults.border(
+                                            focusedBorder = Border(
+                                                BorderStroke(2.dp, VoltrexColors.PrimaryAccent)
+                                            ),
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = ch.name,
+                                                    color = VoltrexColors.TextPrimary,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = "${ch.countryCode} · ${ch.categoryOrLang}",
+                                                    color = VoltrexColors.TextSecondary,
+                                                    fontSize = 12.sp,
+                                                )
+                                            }
+                                            if (favIds.contains(ch.id)) {
+                                                Text(
+                                                    text = "★",
+                                                    color = VoltrexColors.Favourite,
+                                                    fontSize = 15.sp,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-    }
-
-    if (showExitDialog) {
-        val cancelFocus = remember { FocusRequester() }
-        LaunchedEffect(Unit) {
-            cancelFocus.requestFocus()
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.72f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier
-                    .width(360.dp)
-                    .background(VoltrexColors.SidebarBg, RoundedCornerShape(14.dp))
-                    .border(1.dp, VoltrexColors.Border, RoundedCornerShape(14.dp))
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "Do you want to exit?",
-                    color = VoltrexColors.TextPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Voltrex TV will close.",
-                    color = VoltrexColors.TextSecondary,
-                    fontSize = 13.sp,
-                )
-                Spacer(Modifier.height(20.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    VoltrexButton(
-                        text = "Cancel",
-                        active = true,
-                        modifier = Modifier.focusRequester(cancelFocus),
-                        onClick = { showExitDialog = false },
-                    )
-                    VoltrexButton(
-                        text = "Exit",
-                        textColor = VoltrexColors.Error,
-                        onClick = { (context as? Activity)?.finish() },
-                    )
-                }
             }
         }
-    }
+
+        // Settings & About Modal
+        if (showSettingsModal) {
+            Dialog(
+                onDismissRequest = { showSettingsModal = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+            val closeFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                closeFocus.requestFocus()
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.78f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(460.dp)
+                        .background(VoltrexColors.SidebarBg, RoundedCornerShape(14.dp))
+                        .border(1.dp, VoltrexColors.Border, RoundedCornerShape(14.dp))
+                        .padding(24.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Settings & About",
+                            color = VoltrexColors.TextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        VoltrexIconButton(
+                            kind = VoltrexIconKind.CLOSE,
+                            tint = VoltrexColors.Error,
+                            modifier = Modifier.focusRequester(closeFocus),
+                            onClick = { showSettingsModal = false },
+                        )
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(VoltrexColors.CardBg, RoundedCornerShape(10.dp))
+                            .border(1.dp, VoltrexColors.Border, RoundedCornerShape(10.dp))
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.voltrex_logo),
+                            contentDescription = "Voltrex TV Logo",
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column {
+                            Text(
+                                text = "Voltrex TV",
+                                color = VoltrexColors.TextPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Version 0.1.0 · Android TV Edition",
+                                color = VoltrexColors.TextSecondary,
+                                fontSize = 12.sp,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Developed by Mohomed Ziard | Voltrex Digital",
+                                color = VoltrexColors.PrimaryAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(VoltrexColors.CardBg, RoundedCornerShape(10.dp))
+                            .border(1.dp, VoltrexColors.Border, RoundedCornerShape(10.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "About the App",
+                            color = VoltrexColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Provider: TV Garden / Famelack Data (MIT License)",
+                            color = VoltrexColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                        Text(
+                            text = "Core Engine: Rust (voltrex-core) + Media3 ExoPlayer",
+                            color = VoltrexColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                        Text(
+                            text = "Synced Countries: ${countries.size} · Favourites: ${favIds.size}",
+                            color = VoltrexColors.TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+            }
+        }
+
+        if (showExitDialog) {
+            Dialog(
+                onDismissRequest = { showExitDialog = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+            val cancelFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                cancelFocus.requestFocus()
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(360.dp)
+                        .background(VoltrexColors.SidebarBg, RoundedCornerShape(14.dp))
+                        .border(1.dp, VoltrexColors.Border, RoundedCornerShape(14.dp))
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "Do you want to exit?",
+                        color = VoltrexColors.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Voltrex TV will close.",
+                        color = VoltrexColors.TextSecondary,
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        VoltrexButton(
+                            text = "Cancel",
+                            active = true,
+                            modifier = Modifier.focusRequester(cancelFocus),
+                            onClick = { showExitDialog = false },
+                        )
+                        VoltrexButton(
+                            text = "Exit",
+                            textColor = VoltrexColors.Error,
+                            onClick = { (context as? Activity)?.finish() },
+                        )
+                    }
+                }
+            }
+            }
+        }
     }
 }

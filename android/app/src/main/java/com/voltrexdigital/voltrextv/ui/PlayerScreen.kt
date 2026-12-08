@@ -233,6 +233,10 @@ fun PlayerScreen(
                 }
 
                 when (code) {
+                    KeyEvent.KEYCODE_BACK -> {
+                        onBack()
+                        true
+                    }
                     KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
                         onPrevChannel()
                         true
@@ -289,8 +293,8 @@ fun PlayerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    VoltrexButton(
-                        text = "Back",
+                    VoltrexIconButton(
+                        kind = VoltrexIconKind.BACK,
                         onClick = onBack,
                     )
                     Spacer(Modifier.width(14.dp))
@@ -339,12 +343,15 @@ fun PlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                VoltrexButton(text = "Prev", onClick = {
-                    overlayBump++
-                    onPrevChannel()
-                })
-                VoltrexButton(
-                    text = if (isPaused) "Play" else "Pause",
+                VoltrexIconButton(
+                    kind = VoltrexIconKind.PREV,
+                    onClick = {
+                        overlayBump++
+                        onPrevChannel()
+                    },
+                )
+                VoltrexIconButton(
+                    kind = if (isPaused) VoltrexIconKind.PLAY else VoltrexIconKind.PAUSE,
                     active = !isPaused,
                     modifier = Modifier.focusRequester(overlayPauseFocusRequester),
                     onClick = {
@@ -353,40 +360,36 @@ fun PlayerScreen(
                         exoPlayer.playWhenReady = !isPaused
                     },
                 )
-                VoltrexButton(text = "Next", onClick = {
-                    overlayBump++
-                    onNextChannel()
-                })
+                VoltrexIconButton(
+                    kind = VoltrexIconKind.NEXT,
+                    onClick = {
+                        overlayBump++
+                        onNextChannel()
+                    },
+                )
 
                 Spacer(Modifier.width(12.dp))
 
-                VoltrexButton(
-                    text = if (isMuted) "Unmute" else "Mute",
+                VoltrexIconButton(
+                    kind = if (isMuted) VoltrexIconKind.VOLUME_MUTE else VoltrexIconKind.VOLUME_ON,
                     active = isMuted,
-                    textColor = if (isMuted) VoltrexColors.Error else VoltrexColors.TextPrimary,
+                    tint = if (isMuted) VoltrexColors.Error else VoltrexColors.TextPrimary,
                     onClick = {
                         overlayBump++
                         isMuted = !isMuted
                         applyAudioLevel(volumePercent, isMuted)
                     },
                 )
-                VoltrexButton(text = "Vol -", onClick = {
-                    overlayBump++
-                    isMuted = false
-                    volumePercent = (volumePercent - 10).coerceAtLeast(0)
-                    applyAudioLevel(volumePercent, false)
-                })
-                Text(
-                    text = if (isMuted) "Muted" else "$volumePercent%",
-                    color = VoltrexColors.TextSecondary,
-                    fontSize = 13.sp,
+                VoltrexVolumeSlider(
+                    volumePercent = volumePercent,
+                    isMuted = isMuted,
+                    onVolumeChange = { newPct ->
+                        isMuted = false
+                        volumePercent = newPct
+                        applyAudioLevel(volumePercent, false)
+                    },
+                    onInteract = { overlayBump++ },
                 )
-                VoltrexButton(text = "Vol +", onClick = {
-                    overlayBump++
-                    isMuted = false
-                    volumePercent = (volumePercent + 10).coerceAtMost(200)
-                    applyAudioLevel(volumePercent, false)
-                })
 
                 Spacer(Modifier.weight(1f))
                 VoltrexButton(
