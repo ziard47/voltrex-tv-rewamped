@@ -1,5 +1,6 @@
 package com.voltrexdigital.voltrextv.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,9 +12,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -22,6 +27,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 
 object VoltrexColors {
@@ -88,41 +95,103 @@ fun VoltrexSearchField(
     placeholder: String,
     modifier: Modifier = Modifier,
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-    val borderColor = if (isFocused) VoltrexColors.PrimaryAccent else VoltrexColors.Border
-    val borderWidth = if (isFocused) 1.5.dp else 1.dp
+    var isEditing by remember { mutableStateOf(false) }
+    val wrapperFocus = remember { FocusRequester() }
+    val inputFocus = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
 
-    Row(
-        modifier = modifier
-            .height(38.dp)
-            .background(VoltrexColors.CardBg, RoundedCornerShape(8.dp))
-            .border(borderWidth, borderColor, RoundedCornerShape(8.dp))
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) {
+    fun stopEditing() {
+        isEditing = false
+        keyboardController?.hide()
+        wrapperFocus.requestFocus()
+    }
+
+    BackHandler(enabled = isEditing) {
+        stopEditing()
+    }
+
+    LaunchedEffect(isEditing) {
+        if (isEditing) {
+            inputFocus.requestFocus()
+            keyboardController?.show()
+        }
+    }
+
+    if (!isEditing) {
+        Surface(
+            onClick = { isEditing = true },
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = VoltrexColors.CardBg,
+                focusedContainerColor = VoltrexColors.HoverBg,
+            ),
+            border = ClickableSurfaceDefaults.border(
+                border = Border(BorderStroke(1.dp, VoltrexColors.Border)),
+                focusedBorder = Border(BorderStroke(2.dp, VoltrexColors.PrimaryAccent)),
+            ),
+            modifier = modifier
+                .height(38.dp)
+                .focusRequester(wrapperFocus),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
                 Text(
-                    text = placeholder,
-                    color = VoltrexColors.TextSecondary,
+                    text = if (value.isEmpty()) placeholder else value,
+                    color = if (value.isEmpty()) VoltrexColors.TextSecondary else VoltrexColors.TextPrimary,
                     fontSize = 13.sp,
+                    maxLines = 1,
                 )
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(
-                    color = VoltrexColors.TextPrimary,
-                    fontSize = 13.sp,
-                ),
-                cursorBrush = SolidColor(VoltrexColors.PrimaryAccent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {}),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { isFocused = it.isFocused },
-            )
+        }
+    } else {
+        var hadInputFocus by remember { mutableStateOf(false) }
+
+        Row(
+            modifier = modifier
+                .height(38.dp)
+                .background(VoltrexColors.CardBg, RoundedCornerShape(8.dp))
+                .border(2.dp, VoltrexColors.PrimaryAccent, RoundedCornerShape(8.dp))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        color = VoltrexColors.TextSecondary,
+                        fontSize = 13.sp,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = VoltrexColors.TextPrimary,
+                        fontSize = 13.sp,
+                    ),
+                    cursorBrush = SolidColor(VoltrexColors.PrimaryAccent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { stopEditing() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(inputFocus)
+                        .focusProperties { canFocus = isEditing }
+                        .onFocusChanged { state ->
+                            if (state.isFocused) {
+                                hadInputFocus = true
+                            } else if (hadInputFocus && isEditing) {
+                                isEditing = false
+                                keyboardController?.hide()
+                            }
+                        },
+                )
+            }
         }
     }
 }

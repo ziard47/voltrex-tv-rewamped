@@ -1,7 +1,9 @@
 package com.voltrexdigital.voltrextv
 
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -21,7 +23,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,6 +140,7 @@ private fun VoltrexTvRoot() {
     var channelSearch by remember { mutableStateOf("") }
     var countrySearch by remember { mutableStateOf("") }
     var playingChannel by remember { mutableStateOf<ChannelDto?>(null) }
+    var showExitDialog by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf("Syncing TV Garden...") }
     var isErrorStatus by remember { mutableStateOf(false) }
 
@@ -269,6 +276,12 @@ private fun VoltrexTvRoot() {
         return
     }
 
+    val context = LocalContext.current
+    BackHandler {
+        showExitDialog = !showExitDialog
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -617,5 +630,56 @@ private fun VoltrexTvRoot() {
                 }
             }
         }
+    }
+
+    if (showExitDialog) {
+        val cancelFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            cancelFocus.requestFocus()
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.72f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(360.dp)
+                    .background(VoltrexColors.SidebarBg, RoundedCornerShape(14.dp))
+                    .border(1.dp, VoltrexColors.Border, RoundedCornerShape(14.dp))
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "Do you want to exit?",
+                    color = VoltrexColors.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Voltrex TV will close.",
+                    color = VoltrexColors.TextSecondary,
+                    fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    VoltrexButton(
+                        text = "Cancel",
+                        active = true,
+                        modifier = Modifier.focusRequester(cancelFocus),
+                        onClick = { showExitDialog = false },
+                    )
+                    VoltrexButton(
+                        text = "Exit",
+                        textColor = VoltrexColors.Error,
+                        onClick = { (context as? Activity)?.finish() },
+                    )
+                }
+            }
+        }
+    }
     }
 }

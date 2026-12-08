@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
 import android.view.KeyEvent
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,7 +62,9 @@ fun PlayerScreen(
     var isMuted by remember { mutableStateOf(false) }
 
     val playerFocusRequester = remember { FocusRequester() }
-    val overlayBackFocusRequester = remember { FocusRequester() }
+    val overlayPauseFocusRequester = remember { FocusRequester() }
+
+    BackHandler(onBack = onBack)
 
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -230,10 +233,6 @@ fun PlayerScreen(
                 }
 
                 when (code) {
-                    KeyEvent.KEYCODE_BACK -> {
-                        onBack()
-                        true
-                    }
                     KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
                         onPrevChannel()
                         true
@@ -272,8 +271,10 @@ fun PlayerScreen(
         )
 
         if (showOverlay || errorMsg != null) {
-            LaunchedEffect(Unit) {
-                overlayBackFocusRequester.requestFocus()
+            LaunchedEffect(showOverlay) {
+                if (showOverlay) {
+                    overlayPauseFocusRequester.requestFocus()
+                }
             }
 
             // Top bar
@@ -291,7 +292,6 @@ fun PlayerScreen(
                     VoltrexButton(
                         text = "Back",
                         onClick = onBack,
-                        modifier = Modifier.focusRequester(overlayBackFocusRequester),
                     )
                     Spacer(Modifier.width(14.dp))
                     Column {
@@ -346,6 +346,7 @@ fun PlayerScreen(
                 VoltrexButton(
                     text = if (isPaused) "Play" else "Pause",
                     active = !isPaused,
+                    modifier = Modifier.focusRequester(overlayPauseFocusRequester),
                     onClick = {
                         overlayBump++
                         isPaused = !isPaused
