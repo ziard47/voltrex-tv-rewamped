@@ -55,6 +55,8 @@ object VoltrexCoreBridge {
     private external fun nativeFetchAllChannels(): String
     private external fun nativeGetFavouriteIds(): String
     private external fun nativeToggleFavourite(channelId: String): Boolean
+    private external fun nativeGetFavouriteCountryCodes(): String
+    private external fun nativeToggleCountryFavourite(countryCode: String): Boolean
     private external fun nativeGetFavouriteChannels(): String
     private external fun nativeRecordHistory(channelJson: String)
     private external fun nativeGetRecentChannels(limit: Int): String
@@ -95,6 +97,16 @@ object VoltrexCoreBridge {
     }
 
     fun toggleFavourite(channelId: String): Boolean = nativeToggleFavourite(channelId)
+
+    fun getFavouriteCountryCodes(): Set<String> {
+        val arr = JSONArray(nativeGetFavouriteCountryCodes())
+        val out = HashSet<String>(arr.length())
+        for (i in 0 until arr.length()) out.add(arr.getString(i))
+        return out
+    }
+
+    fun toggleCountryFavourite(countryCode: String): Boolean =
+        nativeToggleCountryFavourite(countryCode)
     fun getFavouriteChannels(): List<ChannelDto> = parseChannels(nativeGetFavouriteChannels())
     fun recordHistory(channel: ChannelDto) = nativeRecordHistory(channel.rawJson)
     fun getRecentChannels(limit: Int = 40): List<ChannelDto> = parseChannels(nativeGetRecentChannels(limit))

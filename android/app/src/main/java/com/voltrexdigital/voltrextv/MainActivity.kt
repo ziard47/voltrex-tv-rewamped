@@ -140,6 +140,8 @@ private fun VoltrexTvRoot() {
     var selectedCountry by remember { mutableStateOf(countries.firstOrNull()?.code ?: "LK") }
     var channels by remember { mutableStateOf(VoltrexCoreBridge.getCachedChannels(selectedCountry)) }
     var favIds by remember { mutableStateOf(VoltrexCoreBridge.getFavouriteIds()) }
+    var favCountryCodes by remember { mutableStateOf(VoltrexCoreBridge.getFavouriteCountryCodes()) }
+    var showOnlyFavCountries by remember { mutableStateOf(false) }
     var availMap by remember { mutableStateOf(VoltrexCoreBridge.getAvailabilityMap()) }
     var activeTab by remember { mutableStateOf(SidebarTab.ALL) }
     var channelSearch by remember { mutableStateOf("") }
@@ -274,15 +276,22 @@ private fun VoltrexTvRoot() {
         }
     }
 
-    val filteredCountries = remember(countries, countrySearch) {
+    val filteredCountries = remember(countries, countrySearch, favCountryCodes, showOnlyFavCountries) {
         val q = countrySearch.trim()
-        if (q.isEmpty()) {
-            countries
+        val base = if (showOnlyFavCountries) {
+            countries.filter { favCountryCodes.contains(it.code) }
         } else {
-            countries.filter {
+            countries
+        }
+        val searched = if (q.isEmpty()) {
+            base
+        } else {
+            base.filter {
                 it.name.contains(q, ignoreCase = true) || it.code.contains(q, ignoreCase = true)
             }
         }
+        // Pin favourite countries to the top while preserving alphabetical order within each group
+        searched.sortedBy { if (favCountryCodes.contains(it.code)) 0 else 1 }
     }
 
     val activePlay = playingChannel
@@ -620,7 +629,7 @@ private fun VoltrexTvRoot() {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         VoltrexSearchField(
                             value = countrySearch,
@@ -634,6 +643,17 @@ private fun VoltrexTvRoot() {
                                 onClick = { countrySearch = "" },
                             )
                         }
+                        VoltrexButton(
+                            text = "★ (${favCountryCodes.size})",
+                            active = showOnlyFavCountries,
+                            textColor = if (showOnlyFavCountries) {
+                                VoltrexColors.Favourite
+                            } else {
+                                VoltrexColors.TextPrimary
+                            },
+                            onClick = { showOnlyFavCountries = !showOnlyFavCountries },
+                            fontSizeSp = 12,
+                        )
                     }
                     Spacer(Modifier.height(10.dp))
 
@@ -645,8 +665,13 @@ private fun VoltrexTvRoot() {
                     ) {
                         items(filteredCountries, key = { it.code }) { country ->
                             val isSelected = country.code == selectedCountry
+                            val isFavCountry = favCountryCodes.contains(country.code)
                             Surface(
                                 onClick = { loadCountry(country.code) },
+                                onLongClick = {
+                                    VoltrexCoreBridge.toggleCountryFavourite(country.code)
+                                    favCountryCodes = VoltrexCoreBridge.getFavouriteCountryCodes()
+                                },
                                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
                                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                                 colors = ClickableSurfaceDefaults.colors(
@@ -665,7 +690,9 @@ private fun VoltrexTvRoot() {
                                 ),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     AsyncImage(
@@ -677,7 +704,7 @@ private fun VoltrexTvRoot() {
                                             .clip(RoundedCornerShape(4.dp)),
                                     )
                                     Spacer(Modifier.width(10.dp))
-                                    Column {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = country.name,
                                             color = VoltrexColors.TextPrimary,
@@ -690,6 +717,13 @@ private fun VoltrexTvRoot() {
                                             text = "${country.channelCount} channels",
                                             color = VoltrexColors.TextSecondary,
                                             fontSize = 12.sp,
+                                        )
+                                    }
+                                    if (isFavCountry) {
+                                        Text(
+                                            text = "★",
+                                            color = VoltrexColors.Favourite,
+                                            fontSize = 15.sp,
                                         )
                                     }
                                 }

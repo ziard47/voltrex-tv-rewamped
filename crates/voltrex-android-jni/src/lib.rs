@@ -232,6 +232,46 @@ pub extern "system" fn Java_com_voltrexdigital_voltrextv_core_VoltrexCoreBridge_
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_voltrexdigital_voltrextv_core_VoltrexCoreBridge_nativeGetFavouriteCountryCodes(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let Some(core) = CORE.get() else {
+        return to_jstring(&mut env, "[]");
+    };
+    let codes: Vec<String> = core
+        .storage
+        .lock()
+        .ok()
+        .and_then(|s| s.load_favourite_country_codes().ok())
+        .map(|set| set.into_iter().collect())
+        .unwrap_or_default();
+    let json = serde_json::to_string(&codes).unwrap_or_else(|_| "[]".to_string());
+    to_jstring(&mut env, &json)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_voltrexdigital_voltrextv_core_VoltrexCoreBridge_nativeToggleCountryFavourite(
+    mut env: JNIEnv,
+    _class: JClass,
+    country_code: JString,
+) -> jboolean {
+    let Some(core) = CORE.get() else {
+        return 0;
+    };
+    let Some(code) = get_string(&mut env, country_code) else {
+        return 0;
+    };
+    let is_fav = core
+        .storage
+        .lock()
+        .ok()
+        .and_then(|s| s.toggle_country_favourite(&code).ok())
+        .unwrap_or(false);
+    u8::from(is_fav)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_voltrexdigital_voltrextv_core_VoltrexCoreBridge_nativeGetFavouriteChannels(
     mut env: JNIEnv,
     _class: JClass,

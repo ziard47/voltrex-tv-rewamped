@@ -80,6 +80,11 @@ impl Storage {
                 sort_order INTEGER NOT NULL DEFAULT 0
             );
 
+            CREATE TABLE IF NOT EXISTS country_favourites (
+                country_code TEXT PRIMARY KEY,
+                added_at INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS playback_history (
                 channel_id TEXT PRIMARY KEY,
                 channel_name TEXT NOT NULL,
@@ -344,6 +349,43 @@ impl Storage {
             self.conn.execute(
                 "INSERT INTO favourites (channel_id, added_at, sort_order) VALUES (?1, ?2, 0)",
                 params![channel_id, now_unix_secs()],
+            )?;
+            Ok(true)
+        }
+    }
+
+    pub fn load_favourite_country_codes(&self) -> Result<HashSet<String>, StorageError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT country_code FROM country_favourites ORDER BY added_at DESC")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut set = HashSet::new();
+        for r in rows {
+            set.insert(r?);
+        }
+        Ok(set)
+    }
+
+    pub fn toggle_country_favourite(&self, country_code: &str) -> Result<bool, StorageError> {
+        let code = country_code.trim().to_ascii_uppercase();
+        let exists: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT country_code FROM country_favourites WHERE country_code = ?1",
+                params![code],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if exists.is_some() {
+            self.conn.execute(
+                "DELETE FROM country_favourites WHERE country_code = ?1",
+                params![code],
+            )?;
+            Ok(false)
+        } else {
+            self.conn.execute(
+                "INSERT INTO country_favourites (country_code, added_at) VALUES (?1, ?2)",
+                params![code, now_unix_secs()],
             )?;
             Ok(true)
         }
