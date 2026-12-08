@@ -153,6 +153,7 @@ impl Design {
     }
 
     /// Renders a Country Card in the responsive country browser grid.
+    /// Returns `(card_click_response, fav_star_clicked)`.
     pub fn country_card(
         ui: &mut Ui,
         flag_tex: Option<&TextureHandle>,
@@ -161,9 +162,10 @@ impl Design {
         channel_count: u32,
         selected: bool,
         focused: bool,
+        is_fav: bool,
         width: f32,
         height: f32,
-    ) -> Response {
+    ) -> (Response, bool) {
         let fill = if selected {
             VoltrexTheme::SELECTED_BG
         } else if focused {
@@ -177,37 +179,85 @@ impl Design {
             Stroke::new(1.0, VoltrexTheme::BORDER)
         };
 
-        let frame_resp = egui::Frame::new()
+        let inner_w = (width - 22.0).max(120.0);
+        let inner_h = (height - 20.0).max(40.0);
+        let mut fav_clicked = false;
+        let mut click_resp: Option<Response> = None;
+
+        egui::Frame::new()
             .fill(fill)
             .stroke(stroke)
             .corner_radius(CornerRadius::same(10))
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
-                ui.set_width(width - 22.0);
-                ui.set_height(height - 20.0);
-                ui.horizontal(|ui| {
-                    let flag_sz = Vec2::new(32.0, 22.0);
-                    Self::country_flag(ui, flag_tex, code, flag_sz);
-                    ui.add_space(6.0);
-                    ui.vertical(|ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(name)
-                                    .size(13.5)
-                                    .strong(),
+                ui.set_width(inner_w);
+                ui.set_height(inner_h);
+                ui.horizontal_centered(|ui| {
+                    let left_w = (inner_w - 30.0).max(80.0);
+                    let left_scope = ui.scope_builder(
+                        egui::UiBuilder::new().sense(Sense::click()),
+                        |ui| {
+                            ui.set_width(left_w);
+                            ui.set_height(inner_h);
+                            ui.horizontal_centered(|ui| {
+                                let flag_sz = Vec2::new(32.0, 22.0);
+                                Self::country_flag(ui, flag_tex, code, flag_sz);
+                                ui.add_space(6.0);
+                                ui.vertical(|ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(name)
+                                                .size(13.5)
+                                                .strong(),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{channel_count} channels"))
+                                            .size(11.5)
+                                            .color(VoltrexTheme::TEXT_SECONDARY),
+                                    );
+                                });
+                            });
+                        },
+                    );
+                    click_resp = Some(left_scope.response);
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let star_color = if is_fav {
+                            VoltrexTheme::FAVOURITE
+                        } else {
+                            VoltrexTheme::TEXT_SECONDARY
+                        };
+                        let star_icon = if is_fav {
+                            AppIcon::StarFilled
+                        } else {
+                            AppIcon::StarOutline
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(star_icon.glyph())
+                                        .size(15.0)
+                                        .color(star_color),
+                                )
+                                .frame(false)
+                                .min_size(Vec2::new(22.0, 22.0)),
                             )
-                            .truncate(),
-                        );
-                        ui.label(
-                            RichText::new(format!("{channel_count} channels"))
-                                .size(11.5)
-                                .color(VoltrexTheme::TEXT_SECONDARY),
-                        );
+                            .on_hover_text(if is_fav {
+                                "Remove country from Favourites"
+                            } else {
+                                "Add country to Favourites"
+                            })
+                            .clicked()
+                        {
+                            fav_clicked = true;
+                        }
                     });
                 });
             });
 
-        frame_resp.response.interact(Sense::click())
+        (click_resp.expect("country card left scope"), fav_clicked)
     }
 
     /// Renders a virtualized channel row in the sidebar. Return flags: `(row_response, clicked_fav)`.

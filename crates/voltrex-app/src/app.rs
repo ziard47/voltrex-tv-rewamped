@@ -39,10 +39,48 @@ enum ConnectionState {
     Error,
 }
 
+const TV_GARDEN_GENRES: &[(&str, &str)] = &[
+    ("top-news", "Top News"),
+    ("news", "News"),
+    ("music", "Music"),
+    ("sports", "Sports"),
+    ("auto", "Auto"),
+    ("animation", "Animation"),
+    ("business", "Business"),
+    ("classic", "Classic"),
+    ("comedy", "Comedy"),
+    ("cooking", "Cooking"),
+    ("culture", "Culture"),
+    ("documentary", "Documentary"),
+    ("education", "Education"),
+    ("entertainment", "Entertainment"),
+    ("family", "Family"),
+    ("general", "General"),
+    ("kids", "Kids"),
+    ("legislative", "Legislative"),
+    ("lifestyle", "Lifestyle"),
+    ("movies", "Movies"),
+    ("outdoor", "Outdoor"),
+    ("public", "Public"),
+    ("relax", "Relax"),
+    ("religious", "Religious"),
+    ("science", "Science"),
+    ("series", "Series"),
+    ("shop", "Shop"),
+    ("show", "Show"),
+    ("travel", "Travel"),
+    ("weather", "Weather"),
+];
+
 enum BgMessage {
     CountriesLoaded(Result<Vec<Country>, String>),
     CountryChannelsLoaded {
         country_code: String,
+        result: Result<Vec<Channel>, String>,
+    },
+    AllChannelsLoaded(Result<Vec<Channel>, String>),
+    GenreChannelsLoaded {
+        slug: String,
         result: Result<Vec<Channel>, String>,
     },
 }
@@ -72,12 +110,26 @@ pub struct VoltrexApp {
 
     channels_by_country: HashMap<String, Vec<Channel>>,
     favourite_ids: HashSet<String>,
+    favourite_country_codes: HashSet<String>,
+    show_only_fav_countries: bool,
     recent_history: Vec<PlaybackHistory>,
     availability_map: HashMap<String, StreamAvailability>,
 
     sidebar_tab: SidebarTab,
     channel_search: String,
+    selected_channel_lang: Option<String>,
     sidebar_collapsed: bool,
+
+    show_all_channels_page: bool,
+    all_channels_cache: Vec<Channel>,
+    all_channels_loading: bool,
+    all_channels_error: Option<String>,
+    all_channels_search: String,
+    all_channels_lang: Option<String>,
+    all_channels_genre: Option<String>,
+    all_channels_genre_cache: HashMap<String, Vec<Channel>>,
+    all_channels_genre_loading: bool,
+    all_channels_genre_error: Option<String>,
 
     playback_mode: bool,
     media_fullscreen: bool,
@@ -120,6 +172,7 @@ impl VoltrexApp {
         let settings = storage.load_settings().unwrap_or_default();
         let countries = storage.load_countries().unwrap_or_default();
         let favourite_ids = storage.load_favourite_ids().unwrap_or_default();
+        let favourite_country_codes = storage.load_favourite_country_codes().unwrap_or_default();
         let recent_history = storage.load_recent_history(50).unwrap_or_default();
         let availability_map = storage.load_availability_map().unwrap_or_default();
 
@@ -186,11 +239,24 @@ impl VoltrexApp {
             country_search: String::new(),
             channels_by_country,
             favourite_ids,
+            favourite_country_codes,
+            show_only_fav_countries: false,
             recent_history,
             availability_map,
             sidebar_tab: SidebarTab::All,
             channel_search: String::new(),
+            selected_channel_lang: None,
             sidebar_collapsed: false,
+            show_all_channels_page: false,
+            all_channels_cache: Vec::new(),
+            all_channels_loading: false,
+            all_channels_error: None,
+            all_channels_search: String::new(),
+            all_channels_lang: None,
+            all_channels_genre: None,
+            all_channels_genre_cache: HashMap::new(),
+            all_channels_genre_loading: false,
+            all_channels_genre_error: None,
             playback_mode: false,
             media_fullscreen: false,
             media_fullscreen_entered_os_fs: false,
@@ -256,6 +322,44 @@ impl VoltrexApp {
         });
     }
 
+    fn trigger_fetch_all_channels(&mut self) {
+        if !self.all_channels_cache.is_empty() || self.all_channels_loading {
+            return;
+        }
+        self.all_channels_loading = true;
+        self.all_channels_error = None;
+        let provider = Arc::clone(&self.provider);
+        let tx = self.bg_tx.clone();
+        self.rt.spawn(async move {
+            let res = provider
+                .fetch_all_channels()
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(BgMessage::AllChannelsLoaded(res));
+        });
+    }
+
+    fn trigger_fetch_genre_channels(&mut self, slug: &str) {
+        if self.all_channels_genre_cache.contains_key(slug) || self.all_channels_genre_loading {
+            return;
+        }
+        self.all_channels_genre_loading = true;
+        self.all_channels_genre_error = None;
+        let provider = Arc::clone(&self.provider);
+        let tx = self.bg_tx.clone();
+        let slug_owned = slug.to_string();
+        self.rt.spawn(async move {
+            let res = provider
+                .fetch_channels_by_category(&slug_owned)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(BgMessage::GenreChannelsLoaded {
+                slug: slug_owned,
+                result: res,
+            });
+        });
+    }
+
     fn process_bg_messages(&mut self) {
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
@@ -303,6 +407,27 @@ impl VoltrexApp {
                     }
                     self.status_message = format!("Using cached channels for {country_code}");
                 }
+                BgMessage::AllChannelsLoaded(Ok(channels)) => {
+                    self.all_channels_loading = false;
+                    self.all_channels_error = None;
+                    self.all_channels_cache = channels;
+                }
+                BgMessage::AllChannelsLoaded(Err(err)) => {
+                    self.all_channels_loading = false;
+                    self.all_channels_error = Some(err);
+                }
+                BgMessage::GenreChannelsLoaded { slug, result } => {
+                    self.all_channels_genre_loading = false;
+                    match result {
+                        Ok(channels) => {
+                            self.all_channels_genre_error = None;
+                            self.all_channels_genre_cache.insert(slug, channels);
+                        }
+                        Err(err) => {
+                            self.all_channels_genre_error = Some(err);
+                        }
+                    }
+                }
             }
         }
     }
@@ -310,6 +435,7 @@ impl VoltrexApp {
     fn select_country(&mut self, code: &str) {
         let upper = code.to_ascii_uppercase();
         self.selected_country = Some(upper.clone());
+        self.selected_channel_lang = None;
         self.settings.last_country = Some(upper.clone());
         let _ = self.storage.mark_country_selected(&upper);
         let _ = self.storage.save_settings(&self.settings);
@@ -323,35 +449,62 @@ impl VoltrexApp {
         self.focused_channel_idx = 0;
     }
 
+    fn toggle_country_favourite(&mut self, code: &str) {
+        let upper = code.trim().to_ascii_uppercase();
+        match self.storage.toggle_country_favourite(&upper) {
+            Ok(is_fav) => {
+                if is_fav {
+                    self.favourite_country_codes.insert(upper);
+                } else {
+                    self.favourite_country_codes.remove(&upper);
+                }
+            }
+            Err(e) => tracing::warn!("Failed to toggle country favourite: {e}"),
+        }
+    }
+
     fn filtered_countries(&self) -> Vec<Country> {
         let q = self.country_search.trim().to_ascii_lowercase();
         let mut list: Vec<Country> = self
             .countries
             .iter()
             .filter(|c| {
-                q.is_empty()
-                    || c.name.to_ascii_lowercase().contains(&q)
-                    || c.code.to_ascii_lowercase().contains(&q)
+                (!self.show_only_fav_countries || self.favourite_country_codes.contains(&c.code))
+                    && (q.is_empty()
+                        || c.name.to_ascii_lowercase().contains(&q)
+                        || c.code.to_ascii_lowercase().contains(&q))
             })
             .cloned()
             .collect();
 
         match self.settings.country_sort {
             CountrySortMode::Alphabetical => {
-                list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                list.sort_by(|a, b| {
+                    let fa = self.favourite_country_codes.contains(&a.code);
+                    let fb = self.favourite_country_codes.contains(&b.code);
+                    fb.cmp(&fa)
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                });
             }
             CountrySortMode::RecentlySelected => {
                 list.sort_by(|a, b| {
-                    b.last_selected_at
-                        .unwrap_or(0)
-                        .cmp(&a.last_selected_at.unwrap_or(0))
+                    let fa = self.favourite_country_codes.contains(&a.code);
+                    let fb = self.favourite_country_codes.contains(&b.code);
+                    fb.cmp(&fa)
+                        .then_with(|| {
+                            b.last_selected_at
+                                .unwrap_or(0)
+                                .cmp(&a.last_selected_at.unwrap_or(0))
+                        })
                         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 });
             }
             CountrySortMode::ChannelCountDesc => {
                 list.sort_by(|a, b| {
-                    b.channel_count
-                        .cmp(&a.channel_count)
+                    let fa = self.favourite_country_codes.contains(&a.code);
+                    let fb = self.favourite_country_codes.contains(&b.code);
+                    fb.cmp(&fa)
+                        .then_with(|| b.channel_count.cmp(&a.channel_count))
                         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 });
             }
@@ -359,9 +512,8 @@ impl VoltrexApp {
         list
     }
 
-    fn visible_channels(&self) -> Vec<Channel> {
-        let q = self.channel_search.trim().to_ascii_lowercase();
-        let base: Vec<Channel> = match self.sidebar_tab {
+    fn sidebar_base_channels(&self) -> Vec<Channel> {
+        match self.sidebar_tab {
             SidebarTab::All => self
                 .selected_country
                 .as_ref()
@@ -382,21 +534,39 @@ impl VoltrexApp {
                     .collect();
                 self.storage.load_channels_by_ids(&ids).unwrap_or_default()
             }
-        };
-
-        if q.is_empty() {
-            base
-        } else {
-            base.into_iter()
-                .filter(|ch| {
-                    ch.name.to_ascii_lowercase().contains(&q)
-                        || ch
-                            .categories
-                            .iter()
-                            .any(|cat| cat.to_ascii_lowercase().contains(&q))
-                })
-                .collect()
         }
+    }
+
+    fn sidebar_available_languages(&self) -> Vec<String> {
+        let mut langs: Vec<String> = self
+            .sidebar_base_channels()
+            .into_iter()
+            .flat_map(|ch| ch.languages)
+            .collect();
+        langs.sort();
+        langs.dedup();
+        langs
+    }
+
+    fn visible_channels(&self) -> Vec<Channel> {
+        let q = self.channel_search.trim().to_ascii_lowercase();
+        let base = self.sidebar_base_channels();
+
+        base.into_iter()
+            .filter(|ch| {
+                let match_lang = self
+                    .selected_channel_lang
+                    .as_ref()
+                    .is_none_or(|lang| ch.languages.contains(lang));
+                let match_query = q.is_empty()
+                    || ch.name.to_ascii_lowercase().contains(&q)
+                    || ch
+                        .categories
+                        .iter()
+                        .any(|cat| cat.to_ascii_lowercase().contains(&q));
+                match_lang && match_query
+            })
+            .collect()
     }
 
     fn start_channel(&mut self, channel: Channel) {
@@ -942,6 +1112,22 @@ impl VoltrexApp {
                                 self.trigger_fetch_country_channels(&code);
                             }
                         }
+
+                        if Design::action_button(
+                            ui,
+                            AppIcon::Broadcast,
+                            "All Channels",
+                            self.show_all_channels_page,
+                        )
+                        .on_hover_text("Browse all worldwide channels by genre & language")
+                        .clicked()
+                        {
+                            self.show_all_channels_page = !self.show_all_channels_page;
+                            if self.show_all_channels_page {
+                                self.playback_mode = false;
+                                self.trigger_fetch_all_channels();
+                            }
+                        }
                     });
                 });
             });
@@ -1028,6 +1214,7 @@ impl VoltrexApp {
                         .clicked()
                     {
                         self.sidebar_tab = SidebarTab::All;
+                        self.selected_channel_lang = None;
                         self.focused_channel_idx = 0;
                     }
                     if ui
@@ -1038,6 +1225,7 @@ impl VoltrexApp {
                         .clicked()
                     {
                         self.sidebar_tab = SidebarTab::Favourites;
+                        self.selected_channel_lang = None;
                         self.focused_channel_idx = 0;
                     }
                     if ui
@@ -1045,15 +1233,18 @@ impl VoltrexApp {
                         .clicked()
                     {
                         self.sidebar_tab = SidebarTab::Recent;
+                        self.selected_channel_lang = None;
                         self.focused_channel_idx = 0;
                     }
                 });
 
                 ui.add_space(8.0);
 
-                // Search Channels
+                // Search Channels + Language Filter
+                let avail_langs = self.sidebar_available_languages();
                 ui.horizontal(|ui| {
-                    let search_w = (ui.available_width() - 4.0).max(100.0);
+                    let has_lang_btn = avail_langs.len() > 1 || self.selected_channel_lang.is_some();
+                    let search_w = (ui.available_width() - if has_lang_btn { 86.0 } else { 4.0 }).max(90.0);
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.channel_search)
                             .hint_text("Search Channels (Ctrl+F)")
@@ -1062,6 +1253,26 @@ impl VoltrexApp {
                     if self.focus_channel_search_next {
                         resp.request_focus();
                         self.focus_channel_search_next = false;
+                    }
+                    if has_lang_btn {
+                        let lang_label = self
+                            .selected_channel_lang
+                            .as_ref()
+                            .map(|l| l.to_ascii_uppercase())
+                            .unwrap_or_else(|| "Lang".to_string());
+                        egui::ComboBox::from_id_salt("sidebar_lang_filter")
+                            .width(74.0)
+                            .selected_text(lang_label)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.selected_channel_lang, None, "All Lang");
+                                for lang in &avail_langs {
+                                    ui.selectable_value(
+                                        &mut self.selected_channel_lang,
+                                        Some(lang.clone()),
+                                        lang.to_ascii_uppercase(),
+                                    );
+                                }
+                            });
                     }
                 });
 
@@ -1238,6 +1449,31 @@ impl VoltrexApp {
                     );
                 });
 
+            ui.add_space(8.0);
+            let fav_btn_lbl = format!(
+                "{} ({})",
+                if self.show_only_fav_countries {
+                    AppIcon::StarFilled.glyph()
+                } else {
+                    AppIcon::StarOutline.glyph()
+                },
+                self.favourite_country_codes.len()
+            );
+            let fav_btn = egui::Button::new(
+                RichText::new(fav_btn_lbl).color(if self.show_only_fav_countries {
+                    VoltrexTheme::FAVOURITE
+                } else {
+                    VoltrexTheme::TEXT_PRIMARY
+                }),
+            );
+            if ui
+                .add(fav_btn)
+                .on_hover_text("Filter to favourite countries")
+                .clicked()
+            {
+                self.show_only_fav_countries = !self.show_only_fav_countries;
+            }
+
             let filtered = self.filtered_countries();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
@@ -1254,8 +1490,12 @@ impl VoltrexApp {
         if filtered.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.label(
-                    RichText::new("No countries found. Click Refresh to sync TV Garden.")
-                        .color(VoltrexTheme::TEXT_SECONDARY),
+                    RichText::new(if self.show_only_fav_countries {
+                        "No favourite countries yet. Click the ★ on any country card to pin it."
+                    } else {
+                        "No countries found. Click Refresh to sync TV Garden."
+                    })
+                    .color(VoltrexTheme::TEXT_SECONDARY),
                 );
             });
             return;
@@ -1268,6 +1508,7 @@ impl VoltrexApp {
         let card_h = 68.0;
 
         let mut selected_code: Option<String> = None;
+        let mut fav_country_toggled: Option<String> = None;
         let ctx_clone = ui.ctx().clone();
 
         egui::ScrollArea::vertical()
@@ -1283,10 +1524,11 @@ impl VoltrexApp {
                                 .is_some_and(|c| c == &country.code);
                             let is_focused = self.focus_zone == FocusZone::CountryGrid
                                 && self.focused_country_idx == flat_idx;
+                            let is_fav = self.favourite_country_codes.contains(&country.code);
                             let flag_tex =
                                 self.icons.flag_texture(&self.rt, &ctx_clone, &country.code);
 
-                            let resp = Design::country_card(
+                            let (resp, clicked_fav) = Design::country_card(
                                 ui,
                                 flag_tex.as_ref(),
                                 &country.code,
@@ -1294,10 +1536,14 @@ impl VoltrexApp {
                                 country.channel_count,
                                 is_selected,
                                 is_focused,
+                                is_fav,
                                 card_w,
                                 card_h,
                             );
 
+                            if clicked_fav {
+                                fav_country_toggled = Some(country.code.clone());
+                            }
                             if resp.clicked() {
                                 self.focused_country_idx = flat_idx;
                                 selected_code = Some(country.code.clone());
@@ -1308,8 +1554,231 @@ impl VoltrexApp {
                 }
             });
 
+        if let Some(code) = fav_country_toggled {
+            self.toggle_country_favourite(&code);
+        }
         if let Some(code) = selected_code {
             self.select_country(&code);
+        }
+    }
+
+    fn render_all_channels_page(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if Design::action_button(ui, AppIcon::ArrowLeft, "Countries", false).clicked() {
+                self.show_all_channels_page = false;
+                return;
+            }
+            ui.label(RichText::new("All Channels").size(16.0).strong());
+
+            ui.add(
+                egui::TextEdit::singleline(&mut self.all_channels_search)
+                    .hint_text("Search all channels...")
+                    .desired_width(220.0),
+            );
+            if !self.all_channels_search.is_empty() && ui.button("Clear").clicked() {
+                self.all_channels_search.clear();
+            }
+
+            let genre_label = self
+                .all_channels_genre
+                .as_deref()
+                .and_then(|slug| TV_GARDEN_GENRES.iter().find(|(s, _)| *s == slug).map(|(_, l)| *l))
+                .unwrap_or("All Genres");
+            let prev_genre = self.all_channels_genre.clone();
+            egui::ComboBox::from_id_salt("all_channels_genre")
+                .selected_text(genre_label)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.all_channels_genre, None, "All Genres");
+                    for (slug, label) in TV_GARDEN_GENRES {
+                        ui.selectable_value(
+                            &mut self.all_channels_genre,
+                            Some((*slug).to_string()),
+                            *label,
+                        );
+                    }
+                });
+            if self.all_channels_genre != prev_genre {
+                self.all_channels_lang = None;
+                if let Some(slug) = self.all_channels_genre.clone() {
+                    self.trigger_fetch_genre_channels(&slug);
+                }
+            }
+
+            let active_source: &[Channel] = match &self.all_channels_genre {
+                Some(slug) => self
+                    .all_channels_genre_cache
+                    .get(slug)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+                None => &self.all_channels_cache,
+            };
+
+            let mut langs: Vec<String> = active_source
+                .iter()
+                .flat_map(|c| c.languages.iter().cloned())
+                .collect();
+            langs.sort();
+            langs.dedup();
+
+            if !langs.is_empty() || self.all_channels_lang.is_some() {
+                let lang_lbl = self
+                    .all_channels_lang
+                    .as_ref()
+                    .map(|l| l.to_ascii_uppercase())
+                    .unwrap_or_else(|| "All Lang".to_string());
+                egui::ComboBox::from_id_salt("all_channels_lang")
+                    .selected_text(lang_lbl)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.all_channels_lang, None, "All Lang");
+                        for lang in &langs {
+                            ui.selectable_value(
+                                &mut self.all_channels_lang,
+                                Some(lang.clone()),
+                                lang.to_ascii_uppercase(),
+                            );
+                        }
+                    });
+            }
+
+            let q = self.all_channels_search.trim().to_ascii_lowercase();
+            let filtered_count = active_source
+                .iter()
+                .filter(|ch| {
+                    let match_lang = self
+                        .all_channels_lang
+                        .as_ref()
+                        .is_none_or(|l| ch.languages.contains(l));
+                    let match_q = q.is_empty()
+                        || ch.name.to_ascii_lowercase().contains(&q)
+                        || ch.country_code.to_ascii_lowercase().contains(&q);
+                    match_lang && match_q
+                })
+                .count();
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("{filtered_count} channels"))
+                        .size(12.5)
+                        .color(VoltrexTheme::TEXT_SECONDARY),
+                );
+            });
+        });
+
+        ui.add_space(10.0);
+
+        let is_loading = (self.all_channels_genre.is_none()
+            && self.all_channels_loading
+            && self.all_channels_cache.is_empty())
+            || (self.all_channels_genre.is_some()
+                && self.all_channels_genre_loading
+                && self
+                    .all_channels_genre
+                    .as_ref()
+                    .is_none_or(|s| !self.all_channels_genre_cache.contains_key(s)));
+
+        if is_loading {
+            ui.centered_and_justified(|ui| {
+                ui.label(RichText::new("Loading channels...").color(VoltrexTheme::TEXT_SECONDARY));
+            });
+            return;
+        }
+
+        let err_opt = if self.all_channels_genre.is_none() {
+            self.all_channels_error.as_ref()
+        } else {
+            self.all_channels_genre_error.as_ref()
+        };
+
+        let active_source: Vec<Channel> = match &self.all_channels_genre {
+            Some(slug) => self
+                .all_channels_genre_cache
+                .get(slug)
+                .cloned()
+                .unwrap_or_default(),
+            None => self.all_channels_cache.clone(),
+        };
+
+        if let Some(err) = err_opt {
+            if active_source.is_empty() {
+                ui.centered_and_justified(|ui| {
+                    ui.colored_label(VoltrexTheme::ERROR, format!("Failed to load channels: {err}"));
+                });
+                return;
+            }
+        }
+
+        let q = self.all_channels_search.trim().to_ascii_lowercase();
+        let filtered: Vec<Channel> = active_source
+            .into_iter()
+            .filter(|ch| {
+                let match_lang = self
+                    .all_channels_lang
+                    .as_ref()
+                    .is_none_or(|l| ch.languages.contains(l));
+                let match_q = q.is_empty()
+                    || ch.name.to_ascii_lowercase().contains(&q)
+                    || ch.country_code.to_ascii_lowercase().contains(&q);
+                match_lang && match_q
+            })
+            .collect();
+
+        if filtered.is_empty() {
+            ui.centered_and_justified(|ui| {
+                ui.label(
+                    RichText::new("No channels match your filters.")
+                        .color(VoltrexTheme::TEXT_SECONDARY),
+                );
+            });
+            return;
+        }
+
+        let min_card_w = 240.0;
+        let avail_w = ui.available_width().max(min_card_w);
+        let cols = (avail_w / (min_card_w + 10.0)).floor().max(1.0) as usize;
+        let card_w = (avail_w - (cols as f32 - 1.0) * 10.0) / cols as f32;
+        let row_height = 54.0;
+        let total_rows = filtered.len().div_ceil(cols);
+
+        let mut play_requested: Option<Channel> = None;
+        let mut fav_toggled: Option<String> = None;
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show_rows(ui, row_height, total_rows, |ui, row_range| {
+                for row_idx in row_range {
+                    let start = row_idx * cols;
+                    let end = (start + cols).min(filtered.len());
+                    ui.horizontal(|ui| {
+                        for ch in &filtered[start..end] {
+                            let is_fav = self.favourite_ids.contains(&ch.id);
+                            let avail = self.availability_map.get(&ch.id);
+                            ui.allocate_ui(Vec2::new(card_w, row_height - 6.0), |ui| {
+                                let (resp, clicked_fav) = Design::channel_row(
+                                    ui,
+                                    ch,
+                                    false,
+                                    false,
+                                    is_fav,
+                                    avail,
+                                    row_height - 4.0,
+                                );
+                                if clicked_fav {
+                                    fav_toggled = Some(ch.id.clone());
+                                }
+                                if resp.clicked() {
+                                    play_requested = Some(ch.clone());
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+
+        if let Some(id) = fav_toggled {
+            self.toggle_favourite(&id);
+        }
+        if let Some(ch) = play_requested {
+            self.start_channel(ch);
         }
     }
 
@@ -2050,6 +2519,8 @@ impl eframe::App for VoltrexApp {
             .show(ui, |ui| {
                 if self.playback_mode {
                     self.render_player_view(&ctx, ui, frame);
+                } else if self.show_all_channels_page {
+                    self.render_all_channels_page(ui);
                 } else {
                     self.render_country_browser(ui);
                 }
