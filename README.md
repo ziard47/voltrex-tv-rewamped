@@ -1,24 +1,30 @@
-# Voltrex TV — Desktop Edition
+# Voltrex TV — Desktop & Android TV Edition
 
-**Voltrex TV Desktop Edition** is a native, lightweight, hardware-accelerated live television streaming desktop application written entirely in Rust. It connects to the public **TV Garden** dataset (`famelack/famelack-data`, MIT License) to let you discover and watch publicly available television channels from around the world.
+**Voltrex TV** is a native, lightweight, hardware-accelerated live television streaming application powered by a shared Rust core (`voltrex-core`) and the public **TV Garden** dataset (`famelack/famelack-data`, MIT License).
+
+It ships two native targets from a single workspace:
+- **Desktop Edition** (`voltrex-app`) — 100% Rust GUI (`eframe` / `egui` + `glow`) with embedded `libmpv` OpenGL rendering for Windows 10/11 and Linux (X11, Wayland, SteamOS).
+- **Android TV Edition** (`android/` + `voltrex-android-jni`) — Lightweight Jetpack Compose for TV + Media3/ExoPlayer shell backed by `voltrex-core` over JNI, tuned for **Dialog ViU Hub 2.0** (`arm64-v8a` / `armeabi-v7a`) and Android TV devices.
+
+---
 
 ## Key Features
 
-- **100% Native Rust Architecture**: Built with `eframe` / `egui` (`glow` OpenGL backend), `tokio`, `reqwest`, `rusqlite` (bundled SQLite), `gilrs`, and `libmpv` via isolated dynamic FFI. No Electron, WebView, Chromium, or JavaScript.
-- **Zero-Copy Embedded Video Playback**: Uses `libmpv`'s OpenGL render API (`mpv_render_context_render`) inside `egui_glow::CallbackFn` so decoded video frames stay on the GPU without CPU readback.
-- **Hardware-Accelerated Decoding**:
-  - **Windows**: `d3d11va`, `dxva2`, `nvdec`, `vulkan`
-  - **Linux**: `vaapi` (AMD / Intel), `nvdec` (NVIDIA), `vulkan`
-  - **macOS**: `videotoolbox`
-  - Includes `auto-safe`, backend preference, copy-back fallback, and software-only mode, plus live diagnostics showing the *actual* active `hwdec-current` decoder.
-- **TV Garden Provider & Local Persistence**:
-  - Modular `ChannelProvider` trait decoupled from the UI.
-  - Preserves favourites across metadata updates using stable `nanoid` identifiers.
-  - Caches countries, channels, playback history, and stream availability in SQLite (`WAL` mode).
-- **Desktop + Gamepad Ready**:
-  - Virtualized channel list (`show_rows`) for smooth scrolling across thousands of channels.
-  - Keyboard shortcuts, mouse navigation, and `gilrs` gamepad support (Xbox, PlayStation, Steam Deck, generic USB/BT controllers) with analog dead zones and debouncing.
-- **Resilient Stream Recovery**: Categorizes failures, retries temporary errors with bounded exponential backoff, and falls back across multiple authorized stream sources.
+### Shared Rust Core (`voltrex-core`)
+- **TV Garden Provider**: Discovers countries, channels, stream sources, and 30+ genres from `famelack/famelack-data` (`countries_metadata.json`, `countries/{code}.json`, `categories/{slug}.json`).
+- **SQLite Persistence**: Bundled `rusqlite` (`WAL` mode) storing countries, channels, channel favourites (by stable `nanoid`), **country favourites**, playback history, and cached stream availability (`LIVE` / `DOWN` / `GEO`).
+- **Resilient Stream Recovery**: Failure categorization, bounded exponential backoff retries, and automatic fallback across multiple stream sources.
+
+### Desktop Edition (`crates/voltrex-app`)
+- **Zero-Copy Embedded Playback**: `libmpv` renders via `mpv_render_context_render` into an offscreen OpenGL FBO texture painted directly by `egui_glow`.
+- **Hardware-Accelerated Decoding**: D3D11VA / DXVA2 / NVDEC / Vulkan on Windows; VA-API / NVDEC / Vulkan on Linux; VideoToolbox on macOS, with live `hwdec-current` diagnostics.
+- **Native UI & Brand Identity**: Custom `Design` component library, `IconsManager` (`egui-phosphor` + disk-cached country flags), splash screen, embedded Windows `.exe` icon, application & channel media fullscreen modes, and `gilrs` gamepad support.
+
+### Android TV Edition (`android/` + `crates/voltrex-android-jni`)
+- **10-Foot Leanback UI**: Splash screen, clean header, two-panel country & channel browser with country flags, **Country Favourites** (long-press OK to star, pinned to top, `★` filter), **All Channels** page with 60-item infinite-scroll pagination, **Genre** & **Language** modal pickers, and Settings/About modal.
+- **Media3 / ExoPlayer Playback**: Hardware `MediaCodec` decoding, `AudioAttributes` media routing, `LoudnessEnhancer` volume boost (`0%–200%`), D-Pad remote controls, OK-to-wake overlay (auto-focusing Pause), and Back-button exit confirmation.
+
+---
 
 ## Workspace Structure
 
@@ -26,31 +32,27 @@
 - `crates/voltrex-input` — Centralized `InputAction` abstraction and `GamepadManager` (`gilrs`).
 - `crates/voltrex-player` — Isolated dynamic `libmpv` FFI (`libloading`) and safe `MpvPlayer` wrapper.
 - `crates/voltrex-app` — Native `eframe` desktop GUI, centralized theme (`VoltrexTheme`), `Design` library, and `IconsManager`.
-- `crates/voltrex-android-jni` — Rust `cdylib` (`libvoltrex_android.so`) exposing `voltrex-core` over JNI.
-- `android/` — Lightweight Android TV shell (Jetpack Compose for TV + Media3/ExoPlayer) tuned for **Dialog ViU Hub 2.0** (`arm64-v8a` / `armeabi-v7a`).
+- `crates/voltrex-android-jni` — Rust `cdylib` (`libvoltrex_android.so`) exposing `voltrex-core` over JNI (with `webpki-roots` TLS on Android).
+- `android/` — Android TV app (Jetpack Compose for TV + Media3/ExoPlayer) with custom Leanback banner (`tv_banner.png`) and adaptive icon.
 
-## Runtime Requirements (`libmpv`)
+---
 
+## Desktop Build & Runtime
+
+### Runtime Requirements (`libmpv`)
 Voltrex TV loads `libmpv` dynamically at runtime so there is no compile-time C SDK requirement:
-
-- **Windows 10/11 x64**: Place `libmpv-2.dll` (from `shinchiro/mpv-winbuild-cmake` `mpv-dev-x86_64`) next to `voltrex-tv.exe` or in `PATH`.
+- **Windows 10/11 x64**: Place `libmpv-2.dll` (from `shinchiro/mpv-winbuild-cmake`) next to `voltrex-tv.exe` or in `PATH`.
 - **Arch Linux / CachyOS / SteamOS**: `sudo pacman -S mpv`
 - **Ubuntu / Debian**: `sudo apt install libmpv2`
 - **Fedora**: `sudo dnf install mpv-libs`
 
-### SteamOS Gaming Mode / Wayland / X11
-
-- Supports both **X11** and **Wayland** natively via `eframe`/`winit`/`glutin`.
-- Works in **SteamOS Gaming Mode** as a non-Steam app; `gilrs` handles Steam Deck controls and Steam Input without requiring Steam Input.
-
-## Build & Run
-
+### Build & Test
 ```bash
 cargo test --workspace
 cargo build --release --bin voltrex-tv
 ```
 
-## Keyboard & Gamepad Shortcuts
+### Desktop Keyboard & Gamepad Shortcuts
 
 | Keyboard | Gamepad | Action |
 |---|---|---|
@@ -70,8 +72,31 @@ cargo build --release --bin voltrex-tv
 | — | Y / Triangle | Toggle Diagnostics |
 | Ctrl+Q | — | Exit |
 
+---
+
+## Android TV Build & Sideloading (Dialog ViU Hub 2.0)
+
+1. **Build Rust JNI Libraries** (`arm64-v8a`, `armeabi-v7a`, `x86`):
+   ```powershell
+   .\android\build-rust-jni.ps1
+   ```
+2. **Build APK in Android Studio**:
+   - Open `android/` in Android Studio (use JetBrains Runtime JDK 17+ for Gradle).
+   - Select **Build → Select Build Variant → `release`** (or `debug`) and run **Build → Build APK(s)**.
+3. **Install via ADB**:
+   ```powershell
+   adb connect <ANDROID_TV_IP>:5555
+   adb install -r android\app\build\outputs\apk\release\app-release.apk
+   ```
+
+---
+
 ## Data Attribution & Limitations
 
-- Channel and country metadata is sourced from **TV Garden / Famelack Data** (`https://github.com/famelack/famelack-data`, MIT License).
-- Direct IPTV streams (HLS `.m3u8`, MPEG-DASH `.mpd`, MPEG-TS `.ts`, HTTP/HTTPS) play natively via `libmpv`. Entries that only provide YouTube embed URLs require `yt-dlp` in `PATH` for `libmpv` to resolve, or may not be directly playable without it.
+- Channel, country, and category metadata is sourced from **TV Garden / Famelack Data** (`https://github.com/famelack/famelack-data`, MIT License).
+- Direct IPTV streams (HLS `.m3u8`, MPEG-DASH `.mpd`, MPEG-TS `.ts`, HTTP/HTTPS) play natively. YouTube embed entries require `yt-dlp` on Desktop and are filtered out on Android TV.
 - Voltrex TV does not bypass DRM, authentication, or geographic restrictions.
+
+---
+
+**Developed by Mohomed Ziard | Voltrex Digital**
