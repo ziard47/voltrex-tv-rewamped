@@ -52,10 +52,12 @@ impl TvGardenProvider {
         "https://raw.githubusercontent.com/famelack/famelack-data/main/tv";
 
     pub fn new() -> Result<Self, ProviderError> {
+        #[allow(unused_mut)]
         let mut builder = reqwest::Client::builder()
             .user_agent(concat!("VoltrexTV/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(20))
-            .connect_timeout(Duration::from_secs(8));
+            .timeout(Duration::from_secs(90))
+            .read_timeout(Duration::from_secs(30))
+            .connect_timeout(Duration::from_secs(10));
 
         #[cfg(target_os = "android")]
         {
@@ -82,16 +84,39 @@ impl TvGardenProvider {
     }
 
     async fn get_json<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<T, ProviderError> {
-        let resp = self.client.get(url).send().await?;
-        let status = resp.status();
-        if !status.is_success() {
-            return Err(ProviderError::HttpStatus {
-                status: status.as_u16(),
-                url: url.to_string(),
-            });
+        let mut last_err: Option<reqwest::Error> = None;
+        for attempt in 0..2 {
+            match self.client.get(url).send().await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if !status.is_success() {
+                        return Err(ProviderError::HttpStatus {
+                            status: status.as_u16(),
+                            url: url.to_string(),
+                        });
+                    }
+                    match resp.text().await {
+                        Ok(text) => return Ok(serde_json::from_str(&text)?),
+                        Err(e)
+                            if attempt == 0
+                                && (e.is_timeout() || e.is_body() || e.is_decode()) =>
+                        {
+                            last_err = Some(e);
+                        }
+                        Err(e) => return Err(ProviderError::Network(e)),
+                    }
+                }
+                Err(e)
+                    if attempt == 0
+                        && (e.is_timeout() || e.is_connect() || e.is_request()) =>
+                {
+                    last_err = Some(e);
+                }
+                Err(e) => return Err(ProviderError::Network(e)),
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
         }
-        let text = resp.text().await?;
-        Ok(serde_json::from_str(&text)?)
+        Err(ProviderError::Network(last_err.expect("retry loop always sets last_err")))
     }
 }
 

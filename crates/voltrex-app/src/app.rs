@@ -1698,10 +1698,18 @@ impl VoltrexApp {
             None => self.all_channels_cache.clone(),
         };
 
-        if let Some(err) = err_opt {
+        if let Some(err) = err_opt.cloned() {
             if active_source.is_empty() {
-                ui.centered_and_justified(|ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(40.0);
                     ui.colored_label(VoltrexTheme::ERROR, format!("Failed to load channels: {err}"));
+                    ui.add_space(10.0);
+                    if ui.button("Retry").clicked() {
+                        match self.all_channels_genre.clone() {
+                            Some(slug) => self.trigger_fetch_genre_channels(&slug),
+                            None => self.trigger_fetch_all_channels(),
+                        }
+                    }
                 });
                 return;
             }
